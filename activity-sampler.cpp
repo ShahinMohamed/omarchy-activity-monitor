@@ -1352,7 +1352,7 @@ std::string NormalizeHex(std::string value) {
   return Lowercase(std::move(value));
 }
 
-std::optional<std::uint64_t> MaxFrequency(
+std::optional<std::uint64_t> MaxScaledReading(
     const std::vector<std::pair<std::string, std::uint64_t>> &patterns) {
   std::optional<std::uint64_t> best;
   for (const auto &[pattern, divisor] : patterns) {
@@ -1360,9 +1360,9 @@ std::optional<std::uint64_t> MaxFrequency(
       const auto value = ReadUnsigned(path);
       if (!value || divisor == 0)
         continue;
-      const std::uint64_t mhz = *value / divisor;
-      if (!best || mhz > *best)
-        best = mhz;
+      const std::uint64_t scaled = *value / divisor;
+      if (!best || scaled > *best)
+        best = scaled;
     }
   }
   return best;
@@ -1381,6 +1381,8 @@ struct GpuAdapter {
   std::int64_t memory_total = -1;
   std::string memory_kind = "unknown";
   double frequency_mhz = -1;
+  double temperature_c = -1;
+  bool runtime_active = false;
 };
 
 struct NvidiaReading {
@@ -1390,17 +1392,24 @@ struct NvidiaReading {
   std::int64_t memory_used = -1;
   std::int64_t memory_total = -1;
   double frequency_mhz = -1;
+  double temperature_c = -1;
 };
 
 class NvidiaProvider {
 public:
   explicit NvidiaProvider(std::string fixture) : fixture_(std::move(fixture)) {}
 
-  ~NvidiaProvider() {
+  ~NvidiaProvider() { Release(); }
+
+  void Release() {
+    if (!library_)
+      return;
     if (initialized_ && shutdown_)
       shutdown_();
-    if (library_)
-      dlclose(library_);
+    dlclose(library_);
+    library_ = nullptr;
+    attempted_ = false;
+    initialized_ = false;
   }
 
   std::vector<NvidiaReading> Read() {
@@ -1443,6 +1452,9 @@ public:
       unsigned int clock = 0;
       if (get_clock_(device, 0, &clock) == 0)
         reading.frequency_mhz = clock;
+      unsigned int temperature = 0;
+      if (get_temperature_ && get_temperature_(device, 0, &temperature) == 0)
+        reading.temperature_c = temperature;
       if (!reading.id.empty())
         readings.push_back(std::move(reading));
     }
@@ -1480,6 +1492,7 @@ private:
   using GetUtilization = int (*)(void *, NvmlUtilization *);
   using GetMemory = int (*)(void *, NvmlMemory *);
   using GetClock = int (*)(void *, unsigned int, unsigned int *);
+  using GetTemperature = int (*)(void *, unsigned int, unsigned int *);
 
   std::string fixture_;
   void *library_ = nullptr;
@@ -1493,6 +1506,7 @@ private:
   GetUtilization get_utilization_ = nullptr;
   GetMemory get_memory_ = nullptr;
   GetClock get_clock_ = nullptr;
+  GetTemperature get_temperature_ = nullptr;
 
   template <typename Function> Function Symbol(const char *name) {
     return reinterpret_cast<Function>(dlsym(library_, name));
@@ -1517,6 +1531,7 @@ private:
     get_utilization_ = Symbol<GetUtilization>("nvmlDeviceGetUtilizationRates");
     get_memory_ = Symbol<GetMemory>("nvmlDeviceGetMemoryInfo");
     get_clock_ = Symbol<GetClock>("nvmlDeviceGetClockInfo");
+    get_temperature_ = Symbol<GetTemperature>("nvmlDeviceGetTemperature");
     if (!init || !shutdown_ || !get_count_ || !get_handle_ || !get_pci_ ||
         !get_name_ || !get_utilization_ || !get_memory_ || !get_clock_)
       return false;
@@ -1624,10 +1639,22 @@ public:
         discovery_interval_(std::chrono::milliseconds(PositiveEnv(
             "OMARCHY_SYSTEM_STATS_GPU_DISCOVERY_INTERVAL_MS", 10000))) {}
 
-  void Collect(std::ostream &output) {
+  void Collect(std::ostream &output, bool detailed, bool nvidia_on_bar) {
     DiscoverAdapters();
-    RefreshDynamicValues();
-    ApplyNvidia();
+    RefreshDynamicValues(detailed);
+    // NVML enumerates all NVIDIA devices. Only use it if all of the known
+    // NVIDIA devices are already awake, unless the detailed panel is open.
+    const bool nvidia_awake =
+        std::any_of(adapters_.begin(), adapters_.end(), [](const auto &gpu) {
+          return gpu.vendor_hex == "10de";
+        }) &&
+        std::none_of(adapters_.begin(), adapters_.end(), [](const auto &gpu) {
+          return gpu.vendor_hex == "10de" && !gpu.runtime_active;
+        });
+    if (detailed || (nvidia_on_bar && nvidia_awake))
+      ApplyNvidia();
+    else
+      nvidia_.Release();
 
     output << "schema\tactivity-gpus\t1\n";
     output << "sample\t" << UptimeSample(paths_) << '\n';
@@ -1638,9 +1665,12 @@ public:
       output << '\t' << gpu.memory_used << '\t' << gpu.memory_total << '\t'
              << gpu.memory_kind << '\t';
       EmitNumber(output, gpu.frequency_mhz);
+      output << '\t';
+      EmitNumber(output, gpu.temperature_c);
       output << '\n';
     }
-    EmitDrmClients(output);
+    if (detailed)
+      EmitDrmClients(output);
   }
 
 private:
@@ -1734,13 +1764,20 @@ private:
           !DirectoryNames(Join(paths_.proc, "driver/nvidia/gpus")).empty();
   }
 
-  void RefreshDynamicValues() {
+  void RefreshDynamicValues(bool detailed) {
     for (auto &gpu : adapters_) {
       gpu.utilization = -1;
       gpu.memory_used = -1;
       gpu.memory_total = -1;
       gpu.memory_kind = "unknown";
       gpu.frequency_mhz = -1;
+      gpu.temperature_c = -1;
+      const auto status = ReadLine(Join(gpu.device_path, "power/runtime_status"));
+      gpu.runtime_active = status && *status == "active";
+      if (status && *status == "suspended" && !detailed) {
+        gpu.utilization = 0;
+        continue;
+      }
 
       if (gpu.vendor_hex == "1002") {
         const auto busy = ReadLine(Join(gpu.device_path, "gpu_busy_percent"));
@@ -1761,16 +1798,23 @@ private:
             gpu.memory_kind = "shared";
           }
         }
+        if (const auto temp = MaxScaledReading(
+                {{Join(gpu.device_path, "hwmon/hwmon*/temp1_input"), 1000}}))
+          gpu.temperature_c = *temp;
       }
 
+      // The closed bar needs load and temperatures, not GPU clocks.
+      if (!detailed)
+        continue;
+
       if (gpu.vendor_hex == "8086") {
-        auto frequency = MaxFrequency({
+        auto frequency = MaxScaledReading({
             {Join(gpu.device_path, "tile*/gt*/freq*/act_freq"), 1},
             {Join(gpu.card_path, "gt/gt*/rps_act_freq_mhz"), 1},
             {Join(gpu.card_path, "gt_act_freq_mhz"), 1},
         });
         if (!frequency) {
-          frequency = MaxFrequency({
+          frequency = MaxScaledReading({
               {Join(gpu.device_path, "tile*/gt*/freq*/cur_freq"), 1},
               {Join(gpu.card_path, "gt/gt*/rps_cur_freq_mhz"), 1},
               {Join(gpu.card_path, "gt_cur_freq_mhz"), 1},
@@ -1779,7 +1823,7 @@ private:
         if (frequency)
           gpu.frequency_mhz = *frequency;
       } else if (gpu.vendor_hex == "1002") {
-        const auto frequency = MaxFrequency(
+        const auto frequency = MaxScaledReading(
             {{Join(gpu.device_path, "hwmon/hwmon*/freq1_input"), 1000000}});
         if (frequency)
           gpu.frequency_mhz = *frequency;
@@ -1789,7 +1833,7 @@ private:
       }
 
       if (gpu.frequency_mhz < 0) {
-        const auto frequency = MaxFrequency({
+        const auto frequency = MaxScaledReading({
             {Join(gpu.device_path, "devfreq/*/cur_freq"), 1000000},
             {Join(gpu.device_path, "hwmon/hwmon*/freq1_input"), 1000000},
         });
@@ -1822,6 +1866,7 @@ private:
         found->name = reading.name;
       found->utilization = reading.utilization;
       found->frequency_mhz = reading.frequency_mhz;
+      found->temperature_c = reading.temperature_c;
       if (reading.memory_total > 0) {
         found->memory_used =
             std::min(reading.memory_used, reading.memory_total);
@@ -2003,8 +2048,8 @@ public:
       processes_.Collect(output);
     else if (kind == "thermals")
       thermals_.Collect(output);
-    else if (kind == "gpus")
-      gpus_.Collect(output);
+    else if (kind == "gpus" || kind == "gpus-lite" || kind == "gpus-bar")
+      gpus_.Collect(output, kind == "gpus", kind == "gpus-bar");
     else if (kind == "storage")
       storage_.Collect(output);
     else if (kind == "power")
@@ -2026,11 +2071,14 @@ void Reader(Sampler &sampler) {
   std::string request;
   while (std::getline(std::cin, request)) {
     request = Trim(std::move(request));
+    const bool light_gpu = request == "gpus-lite" || request == "gpus-bar";
     if (request != "resources" && request != "processes" &&
-        request != "thermals" && request != "gpus" && request != "storage")
+        request != "thermals" && request != "gpus" && !light_gpu &&
+        request != "storage")
       continue;
     sampler.Collect(request, std::cout);
-    std::cout << "snapshot-end\t" << request << '\n' << std::flush;
+    std::cout << "snapshot-end\t" << (light_gpu ? "gpus" : request)
+              << '\n' << std::flush;
   }
 }
 

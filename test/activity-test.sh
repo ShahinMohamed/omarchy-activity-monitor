@@ -445,7 +445,8 @@ const manifest = requireFromRoot('manifest.json')
 const settingKeys = manifest.barWidget.schema.map(entry => entry.key)
 assertDeepEqual(
   settingKeys,
-  ['samplingSpeed', 'historySamples', 'temperatureUnit', 'showFrequencies', 'openExpanded', 'processPowerEnabled'],
+  ['barLayout', 'barTop', 'barBottom', 'barNetwork', 'warnTemp', 'warnUsage',
+    'samplingSpeed', 'historySamples', 'temperatureUnit', 'showFrequencies', 'openExpanded', 'processPowerEnabled'],
   'activity publishes the same focused preferences offered by its settings menu'
 )
 JS
@@ -649,8 +650,9 @@ pass "activity keeps CPU temperature on the CPU card"
 
 grep -Fq 'label: root.storageCardLabel()' "$panel_file" ||
   fail "activity expanded details do not show disk storage"
-grep -Fq 'label: root.gpuHeadingText()' "$panel_file" &&
-  grep -Fq 'gpuUsageText(adapters[0])' "$panel_file" ||
+grep -Fq 'text: root.gpuHeadingText()' "$panel_file" &&
+  grep -Fq 'model: root.gpus.length' "$panel_file" &&
+  grep -Fq 'gpuUsageText(adapter.gpu)' "$panel_file" ||
   fail "activity expanded details do not show GPU adapters"
 grep -Fq 'return "Shared"' "$panel_file" ||
   fail "activity panel does not distinguish integrated shared GPU memory"
@@ -678,9 +680,10 @@ if grep -Fq 'label: "RAM TOTAL"' "$panel_file" || grep -Fq 'label: "CORES"' "$pa
 fi
 pass "activity shows GPU and storage without filler metrics"
 
-grep -Fq 'ActivityController {' "$panel_file" &&
-  grep -Fq 'active: root.opened' "$panel_file" &&
-  grep -Fq 'expanded: root.expanded' "$panel_file" ||
+grep -Fq 'readonly property var activity: Local.ActivitySession' "$panel_file" &&
+  grep -Fq 'ActivityController {' "$ROOT/session/ActivitySession.qml" &&
+  grep -Fq 'active: !!settingsClient' "$ROOT/session/ActivitySession.qml" &&
+  grep -Fq 'expanded: panelVisible && openClient.expanded' "$ROOT/session/ActivitySession.qml" ||
   fail "activity panel does not delegate sampling lifecycle to its controller"
 grep -Fq 'readonly property var snapshot: _snapshot' "$controller_file" &&
   grep -Fq 'readonly property var processes: _processes' "$controller_file" ||
@@ -709,7 +712,7 @@ grep -Fq 'id: deadlineScheduler' "$controller_file" &&
   grep -Fq '_resourceDue = nextDeadline(_resourceDue, refreshInterval, now)' "$controller_file" &&
   grep -Fq '_processDue = nextDeadline(_processDue, processRefreshInterval, now)' "$controller_file" &&
   grep -Fq '_thermalDue = nextDeadline(_thermalDue, thermalRefreshInterval, now)' "$controller_file" &&
-  grep -Fq '_gpuDue = nextDeadline(_gpuDue, gpuRefreshInterval, now)' "$controller_file" &&
+  grep -Fq '_gpuDue = nextDeadline(_gpuDue, gpuSamplingInterval, now)' "$controller_file" &&
   grep -Fq '_storageDue = nextDeadline(_storageDue, storageRefreshInterval, now)' "$controller_file" ||
   fail "activity panel does not coalesce its independent deadlines"
 if grep -Fq 'repeat: true' "$controller_file"; then
@@ -727,13 +730,12 @@ fi
 if grep -Eq 'activity-package-power|refreshPackagePower|packagePowerProc' "$controller_file"; then
   fail "activity panel still polls package power"
 fi
-grep -Fq 'if (expanded) sendStatsRequest("gpus")' "$controller_file" &&
-  grep -Fq '_gpuDue = 0' "$controller_file" &&
-  grep -Fq 'resetGpuMeasurement()' "$controller_file" ||
-  fail "activity panel samples GPU details while the advanced view is collapsed"
+grep -Fq 'gpuOnBar ? "gpus-bar" : "gpus-lite"' "$controller_file" &&
+  grep -Fq 'if (panelVisible && _processDue' "$controller_file" ||
+  fail "activity samples GPU or process details in the background"
 grep -Fq '_metrics = Model.baselineMetrics(next, metrics)' "$controller_file" &&
   grep -Fq 'function resetSessionSampling()' "$controller_file" &&
-  grep -Fq 'if (_gpus.length === 0)' "$controller_file" ||
+  grep -Fq 'series.times.push(next.sample)' "$controller_file" ||
   fail "activity panel does not retain valid display data while taking fresh baselines"
 if grep -Fq '    _snapshot = Model.emptySnapshot()' "$controller_file" ||
    grep -Fq '    _processes = []' "$controller_file" ||
@@ -769,11 +771,11 @@ grep -Fq 'function memoryBreakdownText()' "$panel_file" &&
   fail "activity RAM card does not show used memory and cache together"
 grep -Fq 'snapshot.memorySpeedMTs, "MT/s"' "$panel_file" &&
   grep -Fq 'snapshot.cpuFrequencyMHz, "MHz"' "$panel_file" &&
-  grep -Fq 'var frequency = gpuFrequencyText(adapters[0])' "$panel_file" &&
+  grep -Fq 'root.gpuFrequencyText(adapter.gpu)' "$panel_file" &&
   grep -Fq 'if (frequency === 0) return "IDLE"' "$panel_file" ||
   fail "activity card headings do not distinguish DDR transfer rate from CPU and GPU clocks"
-[[ $(grep -Fc 'badge: root.swapBadgeText()' "$panel_file") -eq 2 ]] &&
-  grep -Fq 'return "Swap " + percentText(metrics.swap)' "$panel_file" ||
+[[ $(grep -Fc 'secondaryDetail: root.swapUsageText()' "$panel_file") -eq 2 ]] &&
+  grep -Fq 'swap.swapTotal - swap.swapFree' "$panel_file" ||
   fail "activity RAM cards do not expose swap usage"
 if grep -Fq 'label: "DISK"' "$panel_file"; then
   fail "activity disk card still shouts its heading"
@@ -814,7 +816,7 @@ grep -Fq 'implicitHeight: Style.space(300)' "$panel_file" ||
 if grep -Fq 'Preview CPU layouts' "$panel_file" || grep -Fq 'layoutPreviewContent' "$panel_file"; then
   fail "activity still ships the CPU layout preview in the production panel"
 fi
-if grep -Fq 'label: "GPU"' "$panel_file"; then
+if sed -n '/id: compactContent/,/id: settingsContent/p' "$panel_file" | grep -Fq 'GpuCard {'; then
   fail "activity compact view still shows a GPU row"
 fi
 grep -Fq 'id: settingsContent' "$panel_file" &&
@@ -824,7 +826,7 @@ grep -Fq 'id: settingsContent' "$panel_file" &&
   grep -Fq 'function persistSettings(values)' "$panel_file" &&
   grep -Fq 'root.bar.shell.updateEntryInline(root.moduleName, entry)' "$panel_file" ||
   fail "activity panel does not expose persistent personalization controls"
-grep -Fq 'processPowerEnabled: root.powerEstimatesEnabled' "$panel_file" &&
+grep -Fq 'processPowerEnabled: settingsClient ? settingsClient.powerEstimatesEnabled' "$ROOT/session/ActivitySession.qml" &&
   grep -Fq 'onProcessPowerEnabledChanged:' "$controller_file" &&
   grep -Fq 'visible: !compact && root.powerEstimatesEnabled' "$panel_file" ||
   fail "activity power preference does not stop sampling and simplify the process table"

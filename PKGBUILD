@@ -5,7 +5,7 @@ pkgver=2.2.0
 pkgrel=1
 pkgdesc="Optional root-only native RAPL reader for the Omarchy Activity Monitor plugin"
 arch=('x86_64')
-url="https://github.com/stappmus/omarchy-activity-monitor"
+url="https://github.com/ShahinMohamed/omarchy-activity-monitor"
 license=('MIT')
 depends=('gcc-libs' 'glibc' 'sudo')
 makedepends=('gcc' 'make')
@@ -17,13 +17,11 @@ source=(
   'README.md'
   'LICENSE'
 )
-sha256sums=(
-  'ee530f14fbbf7c0954806b27ee1a1f63b30d5c936d7985f4a16b2bafb5879d58'
-  '2ea69385047c3a1d1893378e2866a464cba7ae28040c0add8a3eaa80f94700a3'
-  'e248f015e89bc7f3df4714e7d1e0248c4ac9cc4b4642dda6aa428741b6c4f2ca'
-  'f3bcbf2f88afeb933c535d3cddc3f6b6431ddfe3ed080239d36375c4833d135c'
-  'dd56ead2d3379b1d8298bbd1b905188b21894c46312ea4186b2afde9b03b3184'
-)
+sha256sums=('bd5c6c9e219d7e08ea47b2bb88f1c09c0586f0d7f5bb86a350a36224fac47f49'
+            '2ea69385047c3a1d1893378e2866a464cba7ae28040c0add8a3eaa80f94700a3'
+            'e248f015e89bc7f3df4714e7d1e0248c4ac9cc4b4642dda6aa428741b6c4f2ca'
+            '993419751b8f1ba94567effc45f6dfe11c6808dbf9203da44d230512c2260e17'
+            '8a4b988be902d5e2e7d6c023fd4c90677d5aaa818098df48d34a2f0eee7caab0')
 
 build() {
   make activity-sampler

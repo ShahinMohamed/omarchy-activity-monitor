@@ -1,11 +1,13 @@
 import QtQuick
 import QtCore as Core
 import QtQuick.Controls
+import QtQuick.Layouts
 import Quickshell
 import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
+import "session" as Local
 import "Model.js" as Model
 
 Panel {
@@ -18,8 +20,12 @@ Panel {
   implicitHeight: button.implicitHeight
 
   property bool standalone: false
+  readonly property var activity: Local.ActivitySession
+  readonly property real openPanelIndicatorWidth: button.vertical ? 0 : button.indicatorWidth
   readonly property var savedOptions: preferences.options
   manageIpc: !standalone
+
+  Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
   Core.Settings {
     id: preferences
@@ -33,6 +39,8 @@ Panel {
   }
   onSettingsChanged: rememberOptions()
   onBarChanged: rememberOptions()
+  Component.onCompleted: activity.addClient(root)
+  Component.onDestruction: activity.removeClient(root)
   ShellIpc {
     target: "stappmus.activity-monitor.window"
     enabled: !root.standalone
@@ -119,28 +127,72 @@ Panel {
     efficiency: Style.space(11),
     same: Style.space(11)
   })
-  readonly property var corePaintCompact: expanded
-    ? Model.emptyCorePaint()
-    : Model.paintCoreLayout(metrics.cores, snapshot.topology, corePaintSizesCompact, "compact")
-  readonly property var corePaintExpanded: expanded
+  readonly property var corePaintCompact: opened && !expanded && !settingsOpen
+    ? Model.paintCoreLayout(metrics.cores, snapshot.topology, corePaintSizesCompact, "compact")
+    : Model.emptyCorePaint()
+  readonly property var corePaintExpanded: opened && expanded && !settingsOpen
     ? Model.paintCoreLayout(metrics.cores, snapshot.topology, corePaintSizesExpanded, "expanded")
     : Model.emptyCorePaint()
-  readonly property var sortedProcesses: expanded
+  readonly property var sortedProcesses: opened && expanded && !settingsOpen
     ? Model.filterAndSortProcesses(processes, processQuery, sortKey, sortAscending, closingApps ? processActions.windowsByProcess : null)
     : []
-  readonly property var topProcesses: expanded
-    ? []
-    : Model.filterAndSortProcesses(processes, "", "cpu", false).slice(0, 3)
+  readonly property var topProcesses: opened && !expanded && !settingsOpen
+    ? Model.filterAndSortProcesses(processes, "", "cpu", false).slice(0, 3)
+    : []
   readonly property var selectedProcess: sortedProcesses.length > 0
     ? sortedProcesses[Math.max(0, Math.min(selectedProcessIndex, sortedProcesses.length - 1))]
     : null
-  readonly property string samplingSpeedSetting: normalizedSamplingSpeed(setting("samplingSpeed", "Balanced"))
+  readonly property string samplingSpeedSetting: normalizedSamplingSpeed(setting("samplingSpeed", "Efficient"))
   readonly property int historySamplesSetting: Math.max(20, Math.min(240,
     Math.round(Number(setting("historySamples", 60)) || 60)))
   readonly property string temperatureUnitSetting: normalizedTemperatureUnit(setting("temperatureUnit", "Celsius"))
   readonly property bool showFrequencies: booleanSetting("showFrequencies", true)
-  readonly property bool openExpandedByDefault: booleanSetting("openExpanded", false)
-  readonly property bool powerEstimatesEnabled: booleanSetting("processPowerEnabled", true)
+  readonly property bool openExpandedByDefault: booleanSetting("openExpanded", true)
+  readonly property bool powerEstimatesEnabled: booleanSetting("processPowerEnabled", false)
+  readonly property var barLayouts: [
+    { value: "stacked", label: strings.t("bar.stacked") },
+    { value: "line", label: strings.t("bar.line") },
+    { value: "compact", label: strings.t("bar.compact") }
+  ]
+  readonly property var barMetrics: [
+    { value: "cpu", label: strings.t("bar.cpu") },
+    { value: "memory", label: strings.t("bar.ram") },
+    { value: "gpu", label: strings.t("bar.gpu") },
+    { value: "disk", label: strings.t("bar.disk") },
+    { value: "temperature", label: strings.t("bar.cpuTemp") }
+  ]
+  readonly property string barLayout: choiceSetting("barLayout", barLayouts, "stacked")
+  readonly property string barTop: choiceSetting("barTop", barMetrics, "cpu")
+  readonly property string barBottom: choiceSetting("barBottom", barMetrics, "memory")
+  readonly property bool barNetwork: booleanSetting("barNetwork", true)
+  readonly property bool gpuOnBar: barTop === "gpu" || (barLayout !== "compact" && barBottom === "gpu")
+  readonly property int warnTemp: thresholdSetting("warnTemp", 85, 50, 110)
+  readonly property int warnUsage: thresholdSetting("warnUsage", 90, 50, 100)
+  readonly property var rootStorage: storageItems.find(volume => volume.path === "/")
+  readonly property real rootStorageUsed: Model.storageUsedFraction(rootStorage) * 100
+  readonly property var barWarnings: {
+    var result = {}
+    if (cpuTemperature && cpuTemperature.value >= warnTemp)
+      result.temperature = strings.t("warning.temp").arg(strings.t("bar.cpu"))
+        .arg(Model.formatTemperature(cpuTemperature.value, temperatureUnitSetting))
+    if (hasSnapshot && metrics.memory >= warnUsage)
+      result.memory = strings.t("warning.full").arg(strings.t("bar.ram")).arg(percentText(metrics.memory))
+    if (rootStorage && rootStorageUsed >= warnUsage)
+      result.disk = strings.t("warning.full").arg("/").arg(percentText(rootStorageUsed))
+    var hotGpus = gpus.filter(gpu => gpu.temperatureC >= warnTemp)
+    if (hotGpus.length)
+      result.gpu = hotGpus.map(gpu => strings.t("warning.temp").arg(compactGpuName(gpu))
+        .arg(Model.formatTemperature(gpu.temperatureC, temperatureUnitSetting))).join("\n")
+    return result
+  }
+  readonly property var barValues: ({
+    cpu: hasSnapshot ? percentText(metrics.cpu) : "",
+    memory: hasSnapshot ? percentText(metrics.memory) : "",
+    gpu: primaryGpuUsage() >= 0 ? percentText(primaryGpuUsage()) : "",
+    disk: rootStorage ? percentText(rootStorageUsed) : "",
+    temperature: cpuTemperature
+      ? Model.formatTemperature(cpuTemperature.value, temperatureUnitSetting).slice(0, -1) : ""
+  })
 
   function refresh() {
     activity.refresh()
@@ -364,6 +416,21 @@ Panel {
     return value === undefined || value === null ? fallback : !!value
   }
 
+  function choiceSetting(name, options, fallback) {
+    var value = setting(name, fallback)
+    return options.some(option => option.value === value) ? value : fallback
+  }
+
+  function thresholdSetting(name, fallback, min, max) {
+    var value = Math.round(Number(setting(name, fallback)))
+    return isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback
+  }
+
+  function launchBtop() {
+    Quickshell.execDetached(["omarchy-launch-or-focus-tui", "btop"])
+    if (!detached) close()
+  }
+
   function normalizedSamplingSpeed(value) {
     return Model.samplingProfile(value).name
   }
@@ -395,18 +462,26 @@ Panel {
 
   function resetPreferences() {
     persistSettings({
-      samplingSpeed: "Balanced",
+      samplingSpeed: "Efficient",
       historySamples: 60,
       temperatureUnit: "Celsius",
       showFrequencies: true,
-      openExpanded: false,
-      processPowerEnabled: true
+      openExpanded: true,
+      processPowerEnabled: false,
+      barLayout: "stacked",
+      barTop: "cpu",
+      barBottom: "memory",
+      barNetwork: true,
+      warnTemp: 85,
+      warnUsage: 90
     })
   }
 
-  function swapBadgeText() {
+  function swapUsageText() {
     if (!hasSnapshot || !snapshot.memory.swapTotal) return ""
-    return "Swap " + percentText(metrics.swap)
+    var swap = snapshot.memory
+    return strings.t("memory.swap").arg(Model.formatBytes(Math.max(0, swap.swapTotal - swap.swapFree)))
+      .arg(Model.formatBytes(swap.swapTotal)).arg(percentText(metrics.swap))
   }
 
   function memoryBreakdownText() {
@@ -464,30 +539,22 @@ Panel {
       .replace(/^NVIDIA[ ]*/i, "")
       .replace(/^Advanced Micro Devices[^]]*\][ ]*/i, "")
       .replace(/^AMD[ ]*/i, "")
+    var bracketed = name.match(/\[([^\]]+)\]$/)
+    if (bracketed) name = bracketed[1].split(" / ")[0].replace(/ Series$/, "")
     return name || "GPU"
   }
 
   function gpuHeadingText() {
     var adapters = Array.isArray(gpus) ? gpus : []
     if (adapters.length === 0) return "GPU"
-    if (adapters.length > 1) return "GPU · " + adapters.length + " adapters"
-    var name = compactGpuName(adapters[0])
-    var bracketed = name.match(/\[([^\]]+)\]/g)
-    if (bracketed && bracketed.length > 0)
-      name = bracketed[bracketed.length - 1].slice(1, -1)
-    var frequency = gpuFrequencyText(adapters[0])
-    return "GPU · " + name + (frequency ? " · " + frequency : "")
+    return adapters.length > 1
+      ? strings.tn("gpu.adapters", adapters.length).arg(Commons.I18n.formatNumber(adapters.length))
+      : strings.t("bar.gpu")
   }
 
   function gpuUsageText(gpu) {
     var usage = Number(gpu && gpu.usage)
-    return isFinite(usage) && usage >= 0 ? Math.round(usage) + "%" : "Sampling"
-  }
-
-  function gpuUsageAndClockText(gpu) {
-    var usage = gpuUsageText(gpu)
-    var frequency = gpuFrequencyText(gpu)
-    return frequency ? usage + " · " + frequency : usage
+    return isFinite(usage) && usage >= 0 ? Math.round(usage) + "%" : "—"
   }
 
   function gpuMemoryLabel(gpu) {
@@ -516,26 +583,6 @@ Panel {
     if (adapters.length === 0) return -1
     var usage = Number(adapters[0].usage)
     return isFinite(usage) ? usage : -1
-  }
-
-  function primaryGpuUsageText() {
-    var adapters = Array.isArray(gpus) ? gpus : []
-    if (gpuSnapshot.sample <= 0) return "…"
-    if (adapters.length === 0) return "—"
-    return gpuUsageText(adapters[0])
-  }
-
-  function gpuCardDetail() {
-    var adapters = Array.isArray(gpus) ? gpus : []
-    if (adapters.length === 0)
-      return gpuSnapshot.sample <= 0 ? "Detecting" : "Not detected"
-    if (adapters.length === 1)
-      return gpuMemoryLabel(adapters[0]) + " " + gpuMemoryText(adapters[0])
-    var parts = []
-    for (var i = 0; i < Math.min(2, adapters.length); i++)
-      parts.push(compactGpuName(adapters[i]) + " " + gpuUsageAndClockText(adapters[i]))
-    if (adapters.length > 2) parts.push(adapters.length + " adapters")
-    return parts.join(" · ")
   }
 
   function resetDriveSelection() {
@@ -721,14 +768,6 @@ Panel {
     }
   }
 
-  ActivityController {
-    id: activity
-    settings: root.settings
-    active: root.opened
-    expanded: root.expanded
-    processPowerEnabled: root.powerEstimatesEnabled
-  }
-
   ProcessActionController {
     id: processActions
     active: root.opened
@@ -743,13 +782,24 @@ Panel {
     referenceItem: root.processViewport
   }
 
-  BarIconButton {
+  MonitorBar {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: "\uf201"
-    tooltipText: root.detached ? "Focus Activity Monitor" : "Activity"
-    onPressed: function(buttonCode) { root.toggle() }
+    layout: root.barLayout
+    topMetric: root.barTop
+    bottomMetric: root.barBottom
+    showNetwork: root.barNetwork
+    values: root.barValues
+    warnings: root.barWarnings
+    download: root.metrics.download
+    upload: root.metrics.upload
+    tooltipText: Object.values(root.barWarnings).join("\n")
+      || (root.detached ? "Focus Activity Monitor" : "Activity")
+    onPressed: function(buttonCode) {
+      if (buttonCode === Qt.RightButton) root.launchBtop()
+      else root.toggle()
+    }
   }
 
   KeyboardPanel {
@@ -842,6 +892,7 @@ Panel {
 
       Loader {
         id: contentLoader
+        active: root.opened
         width: parent.width
         sourceComponent: root.settingsOpen
           ? settingsContent
@@ -942,13 +993,11 @@ Panel {
           label: root.memoryCardLabel()
           value: root.hasSnapshot ? root.percentText(root.metrics.memory) : "—"
           detail: root.memoryBreakdownText()
-          badge: root.swapBadgeText()
-          badgeTone: root.snapshot.memory.swapTotal
-            ? root.pressureColor(root.metrics.swap)
-            : root.dim
+          secondaryDetail: root.swapUsageText()
+          secondaryTone: root.metrics.swap >= root.warnUsage ? root.urgent : root.foreground
           history: root.metrics.memoryHistory
           ceiling: 100
-          tone: root.pressureColor(root.metrics.memory)
+          tone: root.metrics.memory >= root.warnUsage ? root.urgent : root.accent
         }
       }
 
@@ -1040,7 +1089,7 @@ Panel {
           event.accepted = true
         }
       }
-      Component.onCompleted: Qt.callLater(function() { updateSpeedDropdown.forceActiveFocus() })
+      Component.onCompleted: Qt.callLater(function() { barLayoutDropdown.forceActiveFocus() })
       Component.onDestruction: root.settingsControlActive = false
 
       ActivityHeader {
@@ -1065,14 +1114,101 @@ Panel {
             fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
           }
 
-          Text {
+          Grid {
+            id: barSettings
             width: parent.width
-            text: "Changes apply immediately."
-            color: root.dim
-            font.family: root.bar ? root.bar.fontFamily : Style.font.family
-            font.pixelSize: Style.font.caption
-            wrapMode: Text.WordWrap
+            columns: width >= Style.space(380) ? 2 : 1
+            columnSpacing: Style.spacing.xl
+            rowSpacing: Style.spacing.md
+            readonly property real fieldWidth: (width - columnSpacing * (columns - 1)) / columns
+            readonly property string ff: root.bar ? root.bar.fontFamily : Style.font.family
+
+            Dropdown {
+              id: barLayoutDropdown
+              width: barSettings.fieldWidth
+              label: strings.t("bar.layout")
+              value: root.barLayout
+              options: root.barLayouts
+              foreground: root.foreground
+              accent: root.accent
+              fontFamily: barSettings.ff
+              onChanged: function(next) { root.persistSettings({ barLayout: next }) }
+            }
+
+            Dropdown {
+              width: barSettings.fieldWidth
+              label: strings.t("bar.top")
+              value: root.barTop
+              options: root.barMetrics
+              foreground: root.foreground
+              accent: root.accent
+              fontFamily: barSettings.ff
+              onChanged: function(next) { root.persistSettings({ barTop: next }) }
+            }
+
+            Dropdown {
+              width: barSettings.fieldWidth
+              visible: root.barLayout !== "compact"
+              label: strings.t("bar.bottom")
+              value: root.barBottom
+              options: root.barMetrics
+              foreground: root.foreground
+              accent: root.accent
+              fontFamily: barSettings.ff
+              onChanged: function(next) { root.persistSettings({ barBottom: next }) }
+            }
+
+            Toggle {
+              width: barSettings.fieldWidth
+              visible: root.barLayout !== "compact"
+              label: strings.t("bar.network")
+              checked: root.barNetwork
+              foreground: root.foreground
+              accent: root.accent
+              fontFamily: barSettings.ff
+              onClicked: root.persistSettings({ barNetwork: !root.barNetwork })
+            }
+
+            Column {
+              width: barSettings.fieldWidth
+              spacing: Style.spacing.xs
+              PanelSectionHeader {
+                text: strings.t("bar.warnTemp")
+                foreground: root.foreground
+                fontFamily: barSettings.ff
+              }
+              NumberField {
+                fieldWidth: parent.width
+                value: root.warnTemp
+                from: 50
+                to: 110
+                foreground: root.foreground
+                fontFamily: barSettings.ff
+                onModified: function(next) { root.persistSettings({ warnTemp: next }) }
+              }
+            }
+
+            Column {
+              width: barSettings.fieldWidth
+              spacing: Style.spacing.xs
+              PanelSectionHeader {
+                text: strings.t("bar.warnUsage")
+                foreground: root.foreground
+                fontFamily: barSettings.ff
+              }
+              NumberField {
+                fieldWidth: parent.width
+                value: root.warnUsage
+                from: 50
+                to: 100
+                foreground: root.foreground
+                fontFamily: barSettings.ff
+                onModified: function(next) { root.persistSettings({ warnUsage: next }) }
+              }
+            }
           }
+
+          PanelSeparator { width: parent.width; foreground: root.foreground }
 
           Grid {
             id: preferenceGrid
@@ -1082,7 +1218,6 @@ Panel {
             rowSpacing: Style.spacing.md
 
             Dropdown {
-              id: updateSpeedDropdown
               width: (preferenceGrid.width
                 - preferenceGrid.columnSpacing * (preferenceGrid.columns - 1))
                 / preferenceGrid.columns
@@ -1237,25 +1372,16 @@ Panel {
           label: root.memoryCardLabel()
           value: root.hasSnapshot ? root.percentText(root.metrics.memory) : "—"
           detail: root.memoryBreakdownText()
-          badge: root.swapBadgeText()
-          badgeTone: root.snapshot.memory.swapTotal
-            ? root.pressureColor(root.metrics.swap)
-            : root.dim
+          secondaryDetail: root.swapUsageText()
+          secondaryTone: root.metrics.swap >= root.warnUsage ? root.urgent : root.foreground
           history: root.metrics.memoryHistory
           ceiling: 100
           tall: true
-          tone: root.pressureColor(root.metrics.memory)
+          tone: root.metrics.memory >= root.warnUsage ? root.urgent : root.accent
         }
 
-        MetricCard {
+        GpuCard {
           width: (summaryGrid.width - summaryGrid.spacing * (summaryGrid.columns - 1)) / summaryGrid.columns
-          label: root.gpuHeadingText()
-          value: root.primaryGpuUsageText()
-          detail: root.gpuCardDetail()
-          tone: root.primaryGpuUsage() >= 0
-            ? root.pressureColor(root.primaryGpuUsage())
-            : root.accent
-          tall: true
         }
 
         MetricCard {
@@ -1263,7 +1389,8 @@ Panel {
           label: "Network"
           value: Model.formatBytes(root.metrics.download, "/s")
           detail: "\uf093  " + Model.formatBytes(root.metrics.upload, "/s")
-          history: root.metrics.networkHistory
+          history: root.metrics.downloadHistory
+          secondaryHistory: root.metrics.uploadHistory
           tone: root.accent
           tall: true
         }
@@ -1289,7 +1416,7 @@ Panel {
           value: root.storageCardValue()
           detail: root.storageCardDetail()
           bar: root.storageSnapshot.sample > 0 ? root.storageUsedFraction : -1
-          tone: root.pressureColor(root.storageUsedFraction * 100)
+          tone: root.storageUsedFraction * 100 >= root.warnUsage ? root.urgent : root.accent
           tall: true
           interactive: root.canCycleStorage
           tooltipText: root.canCycleStorage ? "Next volume" : ""
@@ -1304,7 +1431,7 @@ Panel {
         foreground: root.foreground
       }
 
-      Row {
+      RowLayout {
         width: parent.width
         spacing: Style.spacing.sm
 
@@ -1312,18 +1439,29 @@ Panel {
           text: "Processes"
           foreground: root.foreground
           fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
-          anchors.verticalCenter: parent.verticalCenter
+          Layout.alignment: Qt.AlignVCenter
         }
 
         Item {
-          width: Math.max(0, parent.width - parent.children[0].implicitWidth
-            - searchBox.width - parent.spacing * 2)
-          height: 1
+          Layout.fillWidth: true
+        }
+
+        Button {
+          text: "btop"
+          iconText: "\uf120"
+          tooltipText: strings.t("process.btop")
+          foreground: root.foreground
+          accent: root.accent
+          fontSize: Style.font.bodySmall
+          verticalPadding: Style.spacing.sm
+          bordered: true
+          focusable: true
+          onClicked: root.launchBtop()
         }
 
         TextField {
           id: searchBox
-          width: Math.max(Style.space(120), Math.min(Style.space(180), parent.width * 0.24))
+          Layout.preferredWidth: Math.max(Style.space(120), Math.min(Style.space(180), parent.width * 0.24))
           placeholderText: root.closingApps ? "Search to close…" : "\uf002 Search"
           foreground: root.foreground
           accent: root.accent
@@ -1516,7 +1654,9 @@ Panel {
     property string badge: ""
     property string value: ""
     property string detail: ""
+    property string secondaryDetail: ""
     property var history: []
+    property var secondaryHistory: []
     property var paint: ({ width: 0, height: 0, frames: [], cells: [] })
     property real ceiling: 0
     property real bar: -1
@@ -1525,6 +1665,7 @@ Panel {
     property string tooltipText: ""
     property color tone: root.accent
     property color badgeTone: root.dim
+    property color secondaryTone: root.dim
     readonly property bool showCores: !!(paint && Array.isArray(paint.cells) && paint.cells.length > 0)
     signal activated(int delta)
 
@@ -1582,6 +1723,7 @@ Panel {
           Text {
             width: parent.width
             text: value
+            textFormat: Text.PlainText
             color: tone
             font.family: root.bar ? root.bar.fontFamily : Style.font.family
             font.pixelSize: Style.font.title
@@ -1592,7 +1734,19 @@ Panel {
           Text {
             width: parent.width
             text: detail
+            textFormat: Text.PlainText
             color: root.dim
+            font.family: root.bar ? root.bar.fontFamily : Style.font.family
+            font.pixelSize: Style.font.caption
+            elide: Text.ElideRight
+          }
+
+          Text {
+            width: parent.width
+            visible: metricCard.secondaryDetail !== ""
+            text: metricCard.secondaryDetail
+            textFormat: Text.PlainText
+            color: metricCard.secondaryTone
             font.family: root.bar ? root.bar.fontFamily : Style.font.family
             font.pixelSize: Style.font.caption
             elide: Text.ElideRight
@@ -1617,10 +1771,11 @@ Panel {
       anchors.leftMargin: Style.spacing.lg
       anchors.rightMargin: Style.spacing.lg
       anchors.bottomMargin: Style.spacing.sm + graphCaption.implicitHeight
-      height: Style.space(18)
+      height: Style.space(metricCard.tall ? 28 : 18)
       id: graph
       times: history.length ? root.metrics.sampleTimes.slice(-history.length) : []
       values: history
+      secondaryValues: metricCard.secondaryHistory
       ceiling: parent.ceiling
       lineColor: tone
       fillColor: Util.alpha(tone, 0.10)
@@ -1639,9 +1794,14 @@ Panel {
       elide: Text.ElideRight
       text: {
         if (!graph.visible || !graph.times.length) return ""
-        if (graph.hoverIndex < 0) return Math.round(graph.span) + " s history"
+        if (graph.hoverIndex < 0)
+          return (metricCard.secondaryHistory.length ? "↓  ↑  ·  " : "")
+            + Model.formatDuration(graph.span) + " history"
         const i = graph.hoverIndex
         const age = Math.round(graph.times[graph.times.length - 1] - graph.times[i])
+        if (metricCard.secondaryHistory.length)
+          return age + " s · ↓ " + Model.formatBytes(history[i], "/s")
+            + "  ↑ " + Model.formatBytes(metricCard.secondaryHistory[i], "/s")
         const amount = metricCard.ceiling === 100 ? Number(history[i]).toFixed(1) + "%"
           : Model.formatBytes(history[i], "/s") + " total"
         return age + " s ago · " + amount
@@ -1683,6 +1843,142 @@ Panel {
         visible: metricCard.interactive && metricCard.tooltipText !== "" && cardClick.containsMouse
         text: metricCard.tooltipText
         fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
+      }
+    }
+  }
+
+  component GpuCard: BorderSurface {
+    implicitHeight: Style.space(138)
+    color: Style.normalFillFor(root.foreground, root.accent)
+    borderSpec: Border.controlSpec("normal", root.foreground, root.accent)
+    radius: Style.cornerRadius
+
+    ColumnLayout {
+      anchors.fill: parent
+      anchors.margins: Style.spacing.lg
+      spacing: Style.spacing.xxs
+
+      PanelSectionHeader {
+        Layout.fillWidth: true
+        text: root.gpuHeadingText()
+        foreground: root.foreground
+      }
+
+      Text {
+        Layout.fillWidth: true
+        visible: root.gpus.length === 0
+        text: strings.t(root.gpuSnapshot.sample <= 0 ? "gpu.detecting" : "gpu.none")
+        color: root.dim
+        font.family: Style.font.family
+        font.pixelSize: Style.font.caption
+      }
+
+      Flickable {
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        contentWidth: width
+        contentHeight: adapters.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        flickableDirection: Flickable.VerticalFlick
+        interactive: contentHeight > height
+
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+        Column {
+          id: adapters
+          width: parent.width
+          spacing: Style.space(3)
+
+          Repeater {
+            model: root.gpus.length
+
+            Item {
+              id: adapter
+              required property int index
+              readonly property var gpu: root.gpus[index] || ({})
+              readonly property var history: root.activity.historyForGpu(gpu.id)
+              width: parent.width
+              height: Style.space(48)
+
+              RowLayout {
+                id: gpuTitle
+                width: parent.width
+                spacing: Style.spacing.xs
+
+                Text {
+                  Layout.fillWidth: true
+                  text: root.compactGpuName(adapter.gpu)
+                  textFormat: Text.PlainText
+                  color: root.foreground
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.bodySmall
+                  elide: Text.ElideRight
+                }
+
+                Text {
+                  text: root.gpuUsageText(adapter.gpu)
+                  color: adapter.gpu.temperatureC >= root.warnTemp ? root.urgent : root.accent
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.bodySmall
+                  font.bold: true
+                }
+              }
+
+              Sparkline {
+                id: gpuGraph
+                width: Math.round(parent.width * 0.29)
+                height: Style.space(21)
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: Style.space(3)
+                times: adapter.history.times
+                values: adapter.history.values
+                ceiling: 100
+                lineColor: root.accent
+                fillColor: Util.alpha(root.accent, 0.15)
+
+                PanelToolTip {
+                  visible: gpuGraph.hoverIndex >= 0 && gpuGraph.values[gpuGraph.hoverIndex] !== null
+                  text: visible
+                    ? Model.formatDuration(gpuGraph.times[gpuGraph.times.length - 1] - gpuGraph.times[gpuGraph.hoverIndex])
+                      + " ago · " + root.percentText(gpuGraph.values[gpuGraph.hoverIndex])
+                    : ""
+                }
+              }
+
+              Column {
+                anchors.top: gpuTitle.bottom
+                anchors.left: parent.left
+                anchors.right: gpuGraph.left
+                anchors.rightMargin: Style.spacing.xs
+
+                Text {
+                  width: parent.width
+                  text: root.gpuMemoryLabel(adapter.gpu) + " " + root.gpuMemoryText(adapter.gpu)
+                  textFormat: Text.PlainText
+                  color: root.dim
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.caption
+                  elide: Text.ElideRight
+                }
+
+                Text {
+                  width: parent.width
+                  text: [
+                    adapter.gpu.temperatureC >= 0
+                      ? Model.formatTemperature(adapter.gpu.temperatureC, root.temperatureUnitSetting) : "",
+                    root.gpuFrequencyText(adapter.gpu)
+                  ].filter(part => part).join(" · ")
+                  color: adapter.gpu.temperatureC >= root.warnTemp ? root.urgent : root.dim
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.caption
+                  elide: Text.ElideRight
+                }
+              }
+            }
+          }
+        }
       }
     }
   }
@@ -1772,19 +2068,10 @@ Panel {
 
     readonly property var frames: paint && Array.isArray(paint.frames) ? paint.frames : []
     readonly property var cells: paint && Array.isArray(paint.cells) ? paint.cells : []
+    readonly property var threadUsage: cells.length ? Model.coreUsageLookup(root.metrics.cores) : ({})
 
     implicitWidth: Math.max(0, Number(paint && paint.width || 0))
     implicitHeight: Math.max(0, Number(paint && paint.height || 0))
-
-    function cellLabel(cell) {
-      var kind = String(cell && cell.kind || "same")
-      var index = String(cell && cell.name || "").replace(/^cpu/i, "")
-      var usage = Math.round(Number(cell && cell.usage || 0))
-      if (kind === "performance") return "P-core " + index + " · " + usage + "%"
-      if (kind === "efficiency") return "E-core " + index + " · " + usage + "%"
-      if (kind === "lowpower") return "LP-E " + index + " · " + usage + "%"
-      return "Core " + index + " · " + usage + "%"
-    }
 
     Repeater {
       model: heat.frames.length
@@ -1812,16 +2099,18 @@ Panel {
         x: Number(cell.x || 0)
         y: Number(cell.y || 0)
         size: Number(cell.size || 0)
-        usage: Number(cell.usage || 0)
-        tooltipText: heat.cellLabel(cell)
+        threads: cell.logicals || [cell.name]
+        usageByName: heat.threadUsage
       }
     }
   }
 
   component CoreDieCell: Rectangle {
+    id: dieCell
+
     property int size: Style.space(7)
-    property real usage: 0
-    property string tooltipText: ""
+    property var threads: []
+    property var usageByName: ({})
 
     width: size
     height: size
@@ -1830,12 +2119,30 @@ Panel {
     border.width: 1
     border.color: Util.alpha(root.foreground, 0.22)
 
-    Rectangle {
+    Row {
       anchors.fill: parent
       anchors.margins: 1
-      radius: 0
-      color: root.pressureColor(parent.usage)
-      opacity: parent.usage < 8 ? 0 : 0.28 + 0.72 * Math.pow(parent.usage / 100, 1.35)
+      spacing: 1
+
+      Repeater {
+        model: dieCell.threads.length
+
+        Item {
+          required property int index
+          readonly property real usage: Number(dieCell.usageByName[dieCell.threads[index]]) || 0
+          width: Math.max(0, (parent.width - parent.spacing * (dieCell.threads.length - 1))
+            / dieCell.threads.length)
+          height: parent.height
+
+          Rectangle {
+            anchors.bottom: parent.bottom
+            width: parent.width
+            height: parent.height * Math.max(0, Math.min(1, parent.usage / 100))
+            visible: height > 0
+            color: root.pressureColor(parent.usage)
+          }
+        }
+      }
     }
 
     MouseArea {
@@ -1844,8 +2151,10 @@ Panel {
       hoverEnabled: true
 
       PanelToolTip {
-        visible: cellHover.containsMouse && cellHover.parent.tooltipText !== ""
-        text: cellHover.parent.tooltipText
+        visible: cellHover.containsMouse && dieCell.threads.length > 0
+        text: visible ? dieCell.threads.map(name =>
+          strings.t("cpu.thread").arg(name.replace(/^cpu/i, "")).arg(root.percentText(dieCell.usageByName[name]))
+        ).join("\n") : ""
         fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
       }
     }

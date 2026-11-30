@@ -399,6 +399,9 @@ printf '47\n' >"$gpu_devices/0000:03:00.0/gpu_busy_percent"
 printf '268435456\n' >"$gpu_devices/0000:03:00.0/mem_info_vram_used"
 printf '2147483648\n' >"$gpu_devices/0000:03:00.0/mem_info_vram_total"
 printf '1800000000\n' >"$amd_hwmon/freq1_input"
+printf '53500\n' >"$amd_hwmon/temp1_input"
+mkdir -p "$gpu_devices/0000:04:00.0/power"
+printf 'suspended\n' >"$gpu_devices/0000:04:00.0/power/runtime_status"
 printf '0x10de\n' >"$gpu_devices/0000:04:00.0/vendor"
 printf 'NVIDIA Fixture\n' >"$gpu_devices/0000:04:00.0/product_name"
 
@@ -489,13 +492,13 @@ gpu_snapshot=$(
 )
 grep -Fxq $'schema\tactivity-gpus\t1' <<<"$gpu_snapshot" ||
   fail "activity GPU output has its own schema"
-grep -Fxq $'gpu\t0000:00:02.0\tIntel\txe\tIntel Arc Fixture\t-1\t-1\t-1\tunknown\t600' \
+grep -Fxq $'gpu\t0000:00:02.0\tIntel\txe\tIntel Arc Fixture\t-1\t-1\t-1\tunknown\t600\t-1' \
   <<<"$gpu_snapshot" ||
   fail "activity GPU output reads an Intel/Xe graphics clock"
-grep -Fxq $'gpu\t0000:03:00.0\tAMD\tamdgpu\tAMD Radeon Fixture\t47\t268435456\t2147483648\tvram\t1800' \
+grep -Fxq $'gpu\t0000:03:00.0\tAMD\tamdgpu\tAMD Radeon Fixture\t47\t268435456\t2147483648\tvram\t1800\t53' \
   <<<"$gpu_snapshot" ||
   fail "activity GPU output reads AMD busy, VRAM, and graphics clock counters"
-grep -Fxq $'gpu\t0000:04:00.0\tNVIDIA\tnvidia\tNVIDIA GeForce Fixture\t62\t2147483648\t8589934592\tvram\t1950' \
+grep -Fxq $'gpu\t0000:04:00.0\tNVIDIA\tnvidia\tNVIDIA GeForce Fixture\t62\t2147483648\t8589934592\tvram\t1950\t-1' \
   <<<"$gpu_snapshot" ||
   fail "activity GPU output reads NVIDIA utilization, VRAM, and graphics clock through persistent NVML"
 grep -Fxq $'gpu-memory\t0000:00:02.0\tshared\t100663296' <<<"$gpu_snapshot" ||
@@ -531,6 +534,33 @@ coproc GPU_READER {
 gpu_reader_pid=$GPU_READER_PID
 gpu_reader_input=${GPU_READER[1]}
 gpu_reader_output=${GPU_READER[0]}
+printf 'gpus-lite\n' >&"$gpu_reader_input"
+read_gpu_frame "$gpu_reader_output" lite_gpu_frame ||
+  fail "activity GPU reader does not return a background frame"
+grep -Fq $'gpu\t0000:03:00.0\tAMD\tamdgpu\tAMD Radeon Fixture\t47\t268435456\t2147483648\tvram\t-1\t53' \
+  <<<"$lite_gpu_frame" ||
+  fail "activity GPU background mode does not keep direct AMD usage and temperatures"
+grep -Fq $'gpu\t0000:04:00.0\tNVIDIA\tnvidia\tNVIDIA Fixture\t0\t-1\t-1\tunknown\t-1\t-1' \
+  <<<"$lite_gpu_frame" ||
+  fail "activity GPU background mode polls NVML while NVIDIA is suspended"
+if grep -Eq $'^(engine|gpu-memory)\t' <<<"$lite_gpu_frame"; then
+  fail "activity GPU background mode scans process file descriptors"
+fi
+pass "activity closed GPU sampling skips clocks, process FDs, and suspended NVIDIA"
+printf 'active\n' >"$gpu_devices/0000:04:00.0/power/runtime_status"
+printf 'gpus-lite\n' >&"$gpu_reader_input"
+read_gpu_frame "$gpu_reader_output" default_gpu_frame ||
+  fail "activity GPU reader does not return lightweight data"
+grep -Fq $'gpu\t0000:04:00.0\tNVIDIA\tnvidia\tNVIDIA Fixture\t-1\t-1\t-1\tunknown\t-1\t-1' \
+  <<<"$default_gpu_frame" ||
+  fail "activity GPU reader loads NVML for a closed panel with no GPU on the bar"
+printf 'gpus-bar\n' >&"$gpu_reader_input"
+read_gpu_frame "$gpu_reader_output" bar_gpu_frame ||
+  fail "activity GPU reader does not return the readings for a GPU widget"
+grep -Fq $'gpu\t0000:04:00.0\tNVIDIA\tnvidia\tNVIDIA GeForce Fixture\t62\t2147483648\t8589934592\tvram\t1950\t-1' \
+  <<<"$bar_gpu_frame" ||
+  fail "activity GPU reader does not sample an active NVIDIA GPU shown on the bar"
+
 printf 'gpus\n' >&"$gpu_reader_input"
 read_gpu_frame "$gpu_reader_output" first_gpu_frame ||
   fail "activity GPU reader stopped before its first frame"

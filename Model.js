@@ -46,6 +46,8 @@ function emptyMetrics() {
     cpuHistory: [],
     memoryHistory: [],
     networkHistory: [],
+    downloadHistory: [],
+    uploadHistory: [],
     diskHistory: [],
     diskDevices: [],
     diskHistories: {}
@@ -117,6 +119,7 @@ function gpuSnapshotEntry(snapshot, id) {
     driver: "unknown",
     name: "GPU",
     frequencyMHz: -1,
+    temperatureC: -1,
     directUtilization: -1,
     memoryUsed: -1,
     memoryTotal: -1,
@@ -378,6 +381,7 @@ function parseGpuSnapshot(raw) {
       gpu.driver = String(fields[3] || "unknown")
       gpu.name = String(fields[4] || gpu.vendor + " GPU")
       gpu.frequencyMHz = Math.max(-1, number(fields[9], -1))
+      gpu.temperatureC = number(fields[10], -1)
       gpu.directUtilization = Math.max(-1, number(fields[5], -1))
       gpu.memoryUsed = Math.max(-1, number(fields[6], -1))
       gpu.memoryTotal = Math.max(-1, number(fields[7], -1))
@@ -482,6 +486,7 @@ function nextGpus(previous, current) {
       driver: gpu.driver,
       name: gpu.name,
       frequencyMHz: gpu.frequencyMHz,
+      temperatureC: gpu.temperatureC,
       usage: usage < 0 ? -1 : clamp(usage, 0, 100),
       memoryUsed: gpu.memoryUsed,
       memoryTotal: gpu.memoryTotal,
@@ -894,11 +899,13 @@ function baselineMetrics(current, existing) {
     diskWrite: number(old.diskWrite),
     networkInterface: network ? network.name : String(old.networkInterface || ""),
     cores: oldCores.length > 0 ? oldCores : coreUsage(null, current),
-    // The sampler sleeps while closed. Start fresh graphs at the new baseline.
+    // A fresh reader has no prior counter sample to graph.
     sampleTimes: [],
     cpuHistory: [],
     memoryHistory: [],
     networkHistory: [],
+    downloadHistory: [],
+    uploadHistory: [],
     diskHistory: [],
     diskDevices: Array.isArray(old.diskDevices) ? old.diskDevices.slice() : [],
     diskHistories: {}
@@ -943,6 +950,8 @@ function nextMetrics(previous, current, existing, historyLimit) {
     cpuHistory: appendHistory(old.cpuHistory, cpu, historyLimit),
     memoryHistory: appendHistory(old.memoryHistory, memory, historyLimit),
     networkHistory: appendHistory(old.networkHistory, download + upload, historyLimit),
+    downloadHistory: appendHistory(old.downloadHistory, download, historyLimit),
+    uploadHistory: appendHistory(old.uploadHistory, upload, historyLimit),
     diskHistory: diskHistories.all || [],
     diskDevices: disks.devices,
     diskHistories: diskHistories
@@ -1848,6 +1857,7 @@ if (typeof module !== "undefined") {
     swapPercent: swapPercent,
     appendHistory: appendHistory,
     coreUsage: coreUsage,
+    coreUsageLookup: coreUsageLookup,
     selectNetwork: selectNetwork,
     diskId: diskId,
     aggregateDisks: aggregateDisks,

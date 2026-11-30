@@ -24,20 +24,91 @@
     "allowMultiple": false,
     "defaultSection": "right",
     "defaults": {
-      "samplingSpeed": "Balanced",
+      "samplingSpeed": "Efficient",
       "historySamples": 60,
       "temperatureUnit": "Celsius",
       "showFrequencies": true,
-      "openExpanded": false,
-      "processPowerEnabled": true
+      "openExpanded": true,
+      "processPowerEnabled": false,
+      "barLayout": "stacked",
+      "barTop": "cpu",
+      "barBottom": "memory",
+      "barNetwork": true,
+      "warnTemp": 85,
+      "warnUsage": 90
     },
     "schema": [
+      {
+        "key": "barLayout",
+        "type": "enum",
+        "label": "Bar layout",
+        "options": [
+          "stacked",
+          "line",
+          "compact"
+        ],
+        "defaultValue": "stacked"
+      },
+      {
+        "key": "barTop",
+        "type": "enum",
+        "label": "Bar top row",
+        "options": [
+          "cpu",
+          "memory",
+          "gpu",
+          "disk",
+          "temperature"
+        ],
+        "defaultValue": "cpu"
+      },
+      {
+        "key": "barBottom",
+        "type": "enum",
+        "label": "Bar bottom row",
+        "options": [
+          "cpu",
+          "memory",
+          "gpu",
+          "disk",
+          "temperature"
+        ],
+        "defaultValue": "memory"
+      },
+      {
+        "key": "barNetwork",
+        "type": "boolean",
+        "label": "Show network speed on the bar",
+        "defaultValue": true
+      },
+      {
+        "key": "warnTemp",
+        "type": "integer",
+        "label": "Warn at CPU or GPU temperature (°C)",
+        "min": 50,
+        "max": 110,
+        "step": 1,
+        "defaultValue": 85
+      },
+      {
+        "key": "warnUsage",
+        "type": "integer",
+        "label": "Warn at memory or disk use (%)",
+        "min": 50,
+        "max": 100,
+        "step": 1,
+        "defaultValue": 90
+      },
       {
         "key": "samplingSpeed",
         "type": "enum",
         "label": "Update speed",
-        "options": ["Efficient", "Balanced", "Fast"],
-        "defaultValue": "Balanced",
+        "options": [
+          "Efficient",
+          "Balanced",
+          "Fast"
+        ],
+        "defaultValue": "Efficient",
         "description": "Efficient uses fewer samples; Fast makes the graphs react sooner."
       },
       {
@@ -53,7 +124,10 @@
         "key": "temperatureUnit",
         "type": "enum",
         "label": "Temperature unit",
-        "options": ["Celsius", "Fahrenheit"],
+        "options": [
+          "Celsius",
+          "Fahrenheit"
+        ],
         "defaultValue": "Celsius"
       },
       {
@@ -66,13 +140,13 @@
         "key": "openExpanded",
         "type": "boolean",
         "label": "Open detailed view",
-        "defaultValue": false
+        "defaultValue": true
       },
       {
         "key": "processPowerEnabled",
         "type": "boolean",
         "label": "Process power estimates",
-        "defaultValue": true,
+        "defaultValue": false,
         "description": "Disable to skip CPU package-energy sampling in the detailed view."
       }
     ]

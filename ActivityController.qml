@@ -14,19 +14,23 @@ Item {
 
   property var settings: ({})
   property bool active: false
+  property bool panelVisible: false
   property bool expanded: false
+  property bool gpuOnBar: false
   property bool processPowerEnabled: true
 
   readonly property string statsHelperPath: decodeURIComponent(
-    String(Qt.resolvedUrl("activity-sampler")).replace("file://", ""))
+    String(Qt.resolvedUrl("activity-sampler")).replace(/^(?:file|qs):\/\//, ""))
   readonly property string powerHelperPath: decodeURIComponent(
-    String(Qt.resolvedUrl("activity-power-reader")).replace("file://", ""))
+    String(Qt.resolvedUrl("activity-power-reader")).replace(/^(?:file|qs):\/\//, ""))
 
   readonly property var snapshot: _snapshot
   readonly property var thermalSnapshot: _thermalSnapshot
   readonly property var storageSnapshot: _storageSnapshot
   readonly property var gpuSnapshot: _gpuSnapshot
   readonly property var gpus: _gpus
+  readonly property var gpuHistory: _gpuHistory
+  readonly property int gpuHistoryRevision: _gpuHistoryRevision
   readonly property var processPower: _processPower
   readonly property var processes: _processes
   readonly property var metrics: _metrics
@@ -48,6 +52,7 @@ Item {
   readonly property int processRefreshInterval: intervalSetting("processRefreshIntervalMs", 3000, 1000, 15000, samplingProfile.processes)
   readonly property int thermalRefreshInterval: intervalSetting("thermalRefreshIntervalMs", 10000, 3000, 60000, samplingProfile.thermals)
   readonly property int gpuRefreshInterval: intervalSetting("gpuRefreshIntervalMs", 2000, 1000, 15000, samplingProfile.gpus)
+  readonly property int gpuSamplingInterval: expanded ? gpuRefreshInterval : Math.max(8000, gpuRefreshInterval * 2)
   readonly property int storageRefreshInterval: intervalSetting("storageRefreshIntervalMs", 30000, 10000, 120000, samplingProfile.storage)
   readonly property int historySamples: boundedSetting("historySamples", 60, 20, 240)
 
@@ -56,6 +61,8 @@ Item {
   property var _storageSnapshot: Model.emptyStorageSnapshot()
   property var _gpuSnapshot: Model.emptyGpuSnapshot()
   property var _gpus: []
+  property var _gpuHistory: ({})
+  property int _gpuHistoryRevision: 0
   property var _processPower: Model.emptyPower()
   property var _processes: []
   property var _metrics: Model.emptyMetrics()
@@ -111,8 +118,8 @@ Item {
     deadlineScheduler.stop()
     if (!active) return
 
-    var next = Math.min(_resourceDue, _processDue, _thermalDue, _storageDue)
-    if (expanded && _gpuDue > 0) next = Math.min(next, _gpuDue)
+    var next = Math.min(_resourceDue, _thermalDue, _storageDue, _gpuDue)
+    if (panelVisible) next = Math.min(next, _processDue)
     deadlineScheduler.interval = Math.max(1, Math.round(next - Date.now()))
     deadlineScheduler.start()
   }
@@ -123,7 +130,7 @@ Item {
     _processDue = now + processRefreshInterval
     _thermalDue = now + thermalRefreshInterval
     _storageDue = now + storageRefreshInterval
-    _gpuDue = expanded ? now + gpuRefreshInterval : 0
+    _gpuDue = now + gpuSamplingInterval
     scheduleNextDeadline()
   }
 
@@ -134,7 +141,7 @@ Item {
       refreshResources()
       _resourceDue = nextDeadline(_resourceDue, refreshInterval, now)
     }
-    if (_processDue <= now + 1) {
+    if (panelVisible && _processDue <= now + 1) {
       refreshProcessCycle()
       _processDue = nextDeadline(_processDue, processRefreshInterval, now)
     }
@@ -146,9 +153,9 @@ Item {
       refreshStorage()
       _storageDue = nextDeadline(_storageDue, storageRefreshInterval, now)
     }
-    if (expanded && _gpuDue > 0 && _gpuDue <= now + 1) {
+    if (_gpuDue <= now + 1) {
       refreshGpus()
-      _gpuDue = nextDeadline(_gpuDue, gpuRefreshInterval, now)
+      _gpuDue = nextDeadline(_gpuDue, gpuSamplingInterval, now)
     }
     scheduleNextDeadline()
   }
@@ -201,7 +208,13 @@ Item {
     setStatsPending(kind, true)
     statsReaderWatchdog.restart()
     if (!statsReaderProc.running) startStatsReader()
-    if (_statsReaderReady) statsReaderProc.write(kind + "\n")
+    if (_statsReaderReady) writeStatsRequest(kind)
+  }
+
+  function writeStatsRequest(kind) {
+    var request = kind
+    if (kind === "gpus" && !expanded) request = gpuOnBar ? "gpus-bar" : "gpus-lite"
+    statsReaderProc.write(request + "\n")
   }
 
   function sendPendingStatsRequests() {
@@ -209,7 +222,7 @@ Item {
     if (_resourceSamplePending) statsReaderProc.write("resources\n")
     if (_processSamplePending) statsReaderProc.write("processes\n")
     if (_thermalSamplePending) statsReaderProc.write("thermals\n")
-    if (_gpuSamplePending) statsReaderProc.write("gpus\n")
+    if (_gpuSamplePending) writeStatsRequest("gpus")
     if (_storageSamplePending) statsReaderProc.write("storage\n")
   }
 
@@ -218,7 +231,7 @@ Item {
   }
 
   function refreshProcesses() {
-    sendStatsRequest("processes")
+    if (panelVisible) sendStatsRequest("processes")
   }
 
   function refreshThermals() {
@@ -226,7 +239,7 @@ Item {
   }
 
   function refreshGpus() {
-    if (expanded) sendStatsRequest("gpus")
+    sendStatsRequest("gpus")
   }
 
   function refreshStorage() {
@@ -308,6 +321,7 @@ Item {
   }
 
   function refreshProcessCycle() {
+    if (!panelVisible) return
     if (expanded && processPowerEnabled && !processPowerUnavailable) requestProcessPowerSample()
     else refreshProcesses()
   }
@@ -350,19 +364,33 @@ Item {
   }
 
   function consumeGpus(raw) {
-    if (!expanded) return
     var next = Model.parseGpuSnapshot(raw)
     if (next.schema !== 1 || next.sample <= 0) return
-    if (_previousGpuSnapshot.sample <= 0) {
-      if (_gpus.length === 0) _gpus = Model.nextGpus(_previousGpuSnapshot, next)
-      _previousGpuSnapshot = next
-      _gpuSnapshot = next
-      if (active) gpuWarmup.restart()
-      return
-    }
     _gpus = Model.nextGpus(_previousGpuSnapshot, next)
+    for (var i = 0; i < _gpus.length; i++) {
+      var gpu = _gpus[i]
+      var series = _gpuHistory[gpu.id] || { times: [], values: [] }
+      series.times.push(next.sample)
+      series.values.push(gpu.usage < 0 ? null : gpu.usage)
+      var excess = series.times.length - historySamples
+      if (excess > 0) {
+        series.times.splice(0, excess)
+        series.values.splice(0, excess)
+      }
+      _gpuHistory[gpu.id] = series
+    }
+    for (var id in _gpuHistory)
+      if (!_gpus.some(gpu => gpu.id === id)) delete _gpuHistory[id]
+    _gpuHistoryRevision++
     _previousGpuSnapshot = next
     _gpuSnapshot = next
+  }
+
+  function historyForGpu(id) {
+    // Each visible row re-evaluates when the history arrays are updated in place.
+    return gpuHistoryRevision > 0 && gpuHistory[id]
+      ? { times: gpuHistory[id].times.slice(), values: gpuHistory[id].values.slice() }
+      : { times: [], values: [] }
   }
 
   function consumeProcessPower(raw) {
@@ -393,6 +421,7 @@ Item {
   }
 
   function consumeProcesses(raw) {
+    if (!panelVisible) return
     var next = Model.parseProcessSnapshot(raw)
     if (next.schema !== 1 || next.sample <= 0) return
     if (_previousProcessSnapshot.sample <= 0) {
@@ -419,10 +448,6 @@ Item {
     _previousProcessPowerSnapshot = Model.emptyPackagePowerSnapshot()
     _processPower = Model.emptyPower()
     _processes = Model.estimateProcessPower(processes, -1, -1)
-  }
-
-  function resetGpuMeasurement() {
-    _previousGpuSnapshot = Model.emptyGpuSnapshot()
   }
 
   function markProcessPowerUnavailable() {
@@ -455,7 +480,6 @@ Item {
     stopProcessPowerReader()
     resourceWarmup.stop()
     processWarmup.stop()
-    gpuWarmup.stop()
     powerWarmup.stop()
     statsReaderRetry.stop()
   }
@@ -469,18 +493,23 @@ Item {
     if (!expanded) {
       stopProcessPowerReader()
       resetProcessPowerMeasurement()
-      resetGpuMeasurement()
-      _gpuDue = 0
-      scheduleNextDeadline()
     } else if (active) {
-      if (processPowerEnabled)
-        _previousProcessPowerSnapshot = Model.emptyPackagePowerSnapshot()
-      _previousGpuSnapshot = Model.emptyGpuSnapshot()
       refreshProcessCycle()
-      refreshGpus()
-      _gpuDue = Date.now() + gpuRefreshInterval
-      scheduleNextDeadline()
     }
+    refreshGpus()
+  }
+
+  onGpuOnBarChanged: if (active) refreshGpus()
+
+  onPanelVisibleChanged: {
+    if (!panelVisible) {
+      processWarmup.stop()
+      _previousProcessSnapshot = Model.emptyProcessSnapshot()
+    } else if (active) {
+      refreshProcessCycle()
+      _processDue = Date.now() + processRefreshInterval
+    }
+    scheduleNextDeadline()
   }
 
   onProcessPowerEnabledChanged: {
@@ -497,7 +526,10 @@ Item {
   onRefreshIntervalChanged: if (active) resetPeriodicDeadlines()
   onProcessRefreshIntervalChanged: if (active) resetPeriodicDeadlines()
   onThermalRefreshIntervalChanged: if (active) resetPeriodicDeadlines()
-  onGpuRefreshIntervalChanged: if (active) resetPeriodicDeadlines()
+  onGpuSamplingIntervalChanged: if (active) {
+    _gpuDue = Date.now() + gpuSamplingInterval
+    scheduleNextDeadline()
+  }
   onStorageRefreshIntervalChanged: if (active) resetPeriodicDeadlines()
 
   Process {
@@ -587,13 +619,6 @@ Item {
     interval: 300
     repeat: false
     onTriggered: if (root.active) root.refreshProcesses()
-  }
-
-  Timer {
-    id: gpuWarmup
-    interval: 300
-    repeat: false
-    onTriggered: if (root.active && root.expanded) root.refreshGpus()
   }
 
   Timer {

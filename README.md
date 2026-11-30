@@ -1,81 +1,43 @@
-# Activity Monitor
+# Omarchy Activity Monitor
 
-A calm glance at what your machine is doing.
+Activity’s dashboard and process table with a configurable Sysmon-style readout for the Omarchy bar.
 
-Open it from the bar when you want the picture — CPU, memory, network, disk, and the processes that actually matter. Close it, and it goes quiet. Nothing sits in the background burning power or attention.
-
-It is built to be easy on your eyes and easy on the computer. One small native reader runs only while the panel is open. No extra daemons. No blinking wall of numbers.
-
-![Compact Activity panel](preview-compact.png)
-
-Need more? Expand for GPU and storage, a live process table, and a little die that matches *your* CPU — performance cores, efficient cores, and low-power islands drawn the way the silicon is laid out.
-
-![Expanded Activity panel](preview-expanded.png)
-
-Hybrid Intel, AMD Zen 5c, and ARM big.LITTLE each get their own shape. Older, even chips stay on a simple grid.
-
-![How Activity draws different CPUs](preview-cpu-layouts.png)
+- Choose a stacked, one-line, or compact readout with CPU usage, RAM, GPU, disk usage, or CPU temperature. The gear in the dashboard also controls network speeds and warning thresholds.
+- Open the detailed view for per-thread CPU fill, RAM and swap, separate rows and graphs for detected GPUs, storage, and a sortable process table. **btop** sits immediately left of the process search.
+- CPU, RAM, network, disk, and supported AMD GPU graphs keep their recent samples when the panel closes. Network shows downloads and uploads separately. NVIDIA is monitored while the detailed view is open, or while GPU is selected as a bar metric and the adapter is awake.
+- One native sampler serves the bar widgets across displays. Process scanning runs while the panel is visible. Efficient sampling and optional process power estimates are configurable.
 
 ## Install
 
-```bash
-omarchy plugin add https://github.com/stappmus/omarchy-activity-monitor.git --enable
-```
+~~~bash
+omarchy plugin add git@github.com:ShahinMohamed/omarchy-activity-monitor.git --enable
+~~~
 
-Or from Setup → Plugins. To turn it off later:
+Access to this repository is needed to clone it. The plugin uses the ID `stappmus.activity-monitor`. The bundled sampler targets x86-64. To rebuild it locally, run `make -B activity-sampler` in the plugin directory. The **btop** button uses the local `btop` installation.
 
-```bash
-omarchy plugin disable stappmus.activity-monitor
-omarchy plugin remove stappmus.activity-monitor
-```
+## Use
 
-## Using it
+- Click the readout to open Activity. Use the header actions to switch views, open settings, or detach the dashboard.
+- Hover over a graph to inspect its sample. Click Disk or Storage to switch devices or volumes.
+- Use `/` to search processes, click a column heading to sort, and select a process to open the close confirmation.
+- To enable **Activity Monitor** in the app launcher, run these commands from the installed plugin directory:
 
-- Search the app launcher for **Activity Monitor** to open its detailed window. To install the launcher, run the following commands from the installed plugin directory.
-
-  ```bash
+  ~~~bash
   mkdir -p ~/.local/bin ~/.local/share/applications
   ln -sfn "$PWD/launcher/launch" ~/.local/bin/stappmus-activity-monitor
   install -m 644 launcher/stappmus.activity-monitor.desktop ~/.local/share/applications/
-  ```
+  ~~~
 
-- To use **Super + Ctrl + Q**, add the following binding to `~/.config/hypr/bindings.lua` if that shortcut is available.
+  Run `stappmus-activity-monitor --close-app` to open directly in app search.
 
-  ```lua
-  o.bind("SUPER + CTRL + Q", "Activity Monitor: search apps to close", "stappmus-activity-monitor --close-app")
-  ```
+Optional process power estimates show a share of measured CPU-package energy. If the kernel restricts RAPL access, the optional Arch helper is available through `makepkg --cleanbuild --install`.
 
-- Launch with `stappmus-activity-monitor --close-app` to focus the Processes search. Search by name, PID or window title. Use ↑/↓ to highlight a process and Enter to request closure of its displayed window, or send TERM to a windowless process. Esc leaves close mode.
-- Click CPU or RAM in the compact view to select the busiest process for that resource.
-- Hover over a graph to read the sample’s age and value. Network and disk graphs show combined traffic in both directions. Each open session starts a new history.
-- Task stalls show the kernel’s 10-second average for time with at least one task waiting for memory or I/O.
-- Click the bar icon to open. `e` expands, Esc collapses.
-- `/` search processes. `j` / `k` move. Click a column header to sort.
-- `s` opens settings — update speed, graph history, °C/°F, and whether to estimate process watts.
-- Left-click a process to close it. A popup asks first; `x` does the same for the selected row.
+## Verify
 
-Settings are saved with your bar layout and apply immediately.
-
-## A few honest details
-
-Used memory follows Linux available-memory accounting, with cache shown separately because the kernel can reclaim it. GPU memory is what the driver actually reports — shared for integrated, VRAM for discrete. A power-gated GPU clock shows as `IDLE`.
-
-Estimated watts (`~W`) are a share of measured CPU-package energy, not wall power. They only run in the expanded view, and you can turn them off.
-
-If your kernel hides RAPL energy from users, an optional helper package can read it without a password prompt. The plugin never asks for sudo while you are watching the panel.
-
-```bash
-makepkg --cleanbuild --install
-sudo pacman -Rns omarchy-activity-monitor-power-helper   # to remove it later
-```
-
-## Test
-
-```bash
+~~~bash
 make -B activity-sampler
 ./test/all.sh
-qmllint -I /usr/share/omarchy/shell ActivityController.qml Panel.qml ProcessActionController.qml Sparkline.qml
 omarchy plugin validate .
-```
+~~~
 
-Licensed under the MIT License. Started as an Omarchy activity panel and maintained as an independent plugin by Kristoffer Haugland.
+MIT licensed. This variant builds on [Activity Monitor by Kristoffer Haugland](https://github.com/stappmus/omarchy-activity-monitor) and adapts the bar readout from [Omarchy Sysmon by navjottomer](https://github.com/navjottomer/omarchy-sysmon).
