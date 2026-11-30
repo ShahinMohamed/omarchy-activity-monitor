@@ -165,34 +165,36 @@ Panel {
   readonly property string barTop: choiceSetting("barTop", barMetrics, "cpu")
   readonly property string barBottom: choiceSetting("barBottom", barMetrics, "memory")
   readonly property bool barNetwork: booleanSetting("barNetwork", true)
-  readonly property bool gpuOnBar: barTop === "gpu" || (barLayout !== "compact" && barBottom === "gpu")
-  readonly property int warnTemp: thresholdSetting("warnTemp", 85, 50, 110)
-  readonly property int warnUsage: thresholdSetting("warnUsage", 90, 50, 100)
+  readonly property var visibleBarMetrics: barLayout === "compact" || barTop === barBottom
+    ? [barTop] : [barTop, barBottom]
+  readonly property bool gpuOnBar: visibleBarMetrics.indexOf("gpu") >= 0
+  readonly property var warningKeys: ({
+    cpu: "warnCpu", memory: "warnMemory", gpu: "warnGpu", disk: "warnDisk", temperature: "warnTemp"
+  })
   readonly property var rootStorage: storageItems.find(volume => volume.path === "/")
   readonly property real rootStorageUsed: Model.storageUsedFraction(rootStorage) * 100
+  readonly property var barReadings: ({
+    cpu: hasSnapshot ? metrics.cpu : null,
+    memory: hasSnapshot ? metrics.memory : null,
+    gpu: primaryGpuUsage(),
+    disk: rootStorage ? rootStorageUsed : null,
+    temperature: cpuTemperature ? cpuTemperature.value : null
+  })
   readonly property var barWarnings: {
     var result = {}
-    if (cpuTemperature && cpuTemperature.value >= warnTemp)
-      result.temperature = strings.t("warning.temp").arg(strings.t("bar.cpu"))
-        .arg(Model.formatTemperature(cpuTemperature.value, temperatureUnitSetting))
-    if (hasSnapshot && metrics.memory >= warnUsage)
-      result.memory = strings.t("warning.full").arg(strings.t("bar.ram")).arg(percentText(metrics.memory))
-    if (rootStorage && rootStorageUsed >= warnUsage)
-      result.disk = strings.t("warning.full").arg("/").arg(percentText(rootStorageUsed))
-    var hotGpus = gpus.filter(gpu => gpu.temperatureC >= warnTemp)
-    if (hotGpus.length)
-      result.gpu = hotGpus.map(gpu => strings.t("warning.temp").arg(compactGpuName(gpu))
-        .arg(Model.formatTemperature(gpu.temperatureC, temperatureUnitSetting))).join("\n")
+    for (const metric of visibleBarMetrics) {
+      const reading = barReadings[metric]
+      if (aboveWarning(metric, reading))
+        result[metric] = strings.t("warning.metric").arg(metricLabel(metric)).arg(metricValue(metric, reading))
+    }
     return result
   }
-  readonly property var barValues: ({
-    cpu: hasSnapshot ? percentText(metrics.cpu) : "",
-    memory: hasSnapshot ? percentText(metrics.memory) : "",
-    gpu: primaryGpuUsage() >= 0 ? percentText(primaryGpuUsage()) : "",
-    disk: rootStorage ? percentText(rootStorageUsed) : "",
-    temperature: cpuTemperature
-      ? Model.formatTemperature(cpuTemperature.value, temperatureUnitSetting).slice(0, -1) : ""
-  })
+  readonly property var barValues: {
+    var result = {}
+    for (const metric of visibleBarMetrics)
+      result[metric] = metricValue(metric, barReadings[metric])
+    return result
+  }
 
   function refresh() {
     activity.refresh()
@@ -215,13 +217,13 @@ Panel {
     }
     controller.show()
     setSettingsOpen(false)
-    setExpanded(true)
     if (standalone) {
       detachedWindow.implicitWidth = panel.contentWidth
       detachedWindow.implicitHeight = Style.space(640)
       detached = true
+      Qt.callLater(focusContent)
     } else {
-      Qt.callLater(detachExpandedView)
+      Qt.callLater(detachView)
     }
   }
 
@@ -267,13 +269,12 @@ Panel {
   function setDetached(value) {
     if (!opened || detached === value) return
     setSettingsOpen(false)
-    if (!expanded) setExpanded(true)
-    // Let the detailed page load and lay out before measuring its window.
-    if (value) Qt.callLater(detachExpandedView)
+    // Let the page lay out before measuring its window.
+    if (value) Qt.callLater(detachView)
     else detached = false
   }
 
-  function detachExpandedView() {
+  function detachView() {
     if (!opened || detached) return
     if (contentLoader.item) contentLoader.item.forceLayout()
     detachedWindow.implicitWidth = panel.contentWidth
@@ -426,6 +427,31 @@ Panel {
     return isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback
   }
 
+  function warningThreshold(metric) {
+    if (metric === "temperature") return thresholdSetting(warningKeys.temperature, 85, 50, 110)
+    const fallback = metric === "memory" || metric === "disk" ? thresholdSetting("warnUsage", 90, 1, 100) : 90
+    return thresholdSetting(warningKeys[metric], fallback, 1, 100)
+  }
+
+  function aboveWarning(metric, value) {
+    return value !== null && value >= warningThreshold(metric)
+  }
+
+  function usageColor(metric, value) {
+    return aboveWarning(metric, value) ? urgent : foreground
+  }
+
+  function metricLabel(metric) {
+    const option = barMetrics.find(item => item.value === metric)
+    return option ? option.label : ""
+  }
+
+  function metricValue(metric, value) {
+    if (value === null) return ""
+    if (metric === "temperature") return Model.formatTemperature(value, temperatureUnitSetting)
+    return value >= 0 ? percentText(value) : ""
+  }
+
   function launchBtop() {
     Quickshell.execDetached(["omarchy-launch-or-focus-tui", "btop"])
     if (!detached) close()
@@ -466,14 +492,16 @@ Panel {
       historySamples: 60,
       temperatureUnit: "Celsius",
       showFrequencies: true,
-      openExpanded: true,
       processPowerEnabled: false,
       barLayout: "stacked",
       barTop: "cpu",
       barBottom: "memory",
       barNetwork: true,
       warnTemp: 85,
-      warnUsage: 90
+      warnCpu: 90,
+      warnMemory: 90,
+      warnGpu: 90,
+      warnDisk: 90
     })
   }
 
@@ -657,10 +685,6 @@ Panel {
     return activeStorage ? Model.formatBytes(activeStorage.available) + " free" : ""
   }
 
-  function pressureColor(value) {
-    return Number(value) >= 90 ? urgent : accent
-  }
-
   function estimatedPowerText(value) {
     var watts = Number(value)
     if (!isFinite(watts) || watts < 0) return "—"
@@ -746,7 +770,9 @@ Panel {
 
   onOpenedChanged: {
     if (opened) {
-      expanded = openExpandedByDefault
+      preferences.sync()
+      const lastView = preferences.value("lastView", "")
+      expanded = lastView === "" ? openExpandedByDefault : lastView === "expanded"
       settingsOpen = false
       settingsControlActive = false
       cursorActive = false
@@ -756,6 +782,11 @@ Panel {
       hintsVisible = false
       resetDriveSelection()
     } else {
+      const lastView = expanded ? "expanded" : "collapsed"
+      if (preferences.value("lastView", "") !== lastView) {
+        preferences.setValue("lastView", lastView)
+        preferences.sync()
+      }
       closingApps = false
       detached = false
       if (standalone) Qt.callLater(Qt.quit)
@@ -855,9 +886,7 @@ Panel {
           processActions.cancel()
           return
         }
-        if (root.settingsOpen) root.setSettingsOpen(false)
-        else if (root.expanded) root.setExpanded(false)
-        else root.close()
+        root.close()
       }
       onDeleteRequested: {
         if (!root.settingsOpen && !processActions.confirmationOpen && root.cursorActive)
@@ -983,7 +1012,7 @@ Panel {
           paint: root.corePaintCompact
           history: root.metrics.cpuHistory
           ceiling: 100
-          tone: root.pressureColor(root.metrics.cpu)
+          valueTone: root.usageColor("cpu", root.metrics.cpu)
         }
 
         MetricCard {
@@ -994,10 +1023,10 @@ Panel {
           value: root.hasSnapshot ? root.percentText(root.metrics.memory) : "—"
           detail: root.memoryBreakdownText()
           secondaryDetail: root.swapUsageText()
-          secondaryTone: root.metrics.swap >= root.warnUsage ? root.urgent : root.foreground
+          secondaryTone: root.usageColor("memory", root.metrics.swap)
           history: root.metrics.memoryHistory
           ceiling: 100
-          tone: root.metrics.memory >= root.warnUsage ? root.urgent : root.accent
+          valueTone: root.usageColor("memory", root.metrics.memory)
         }
       }
 
@@ -1084,7 +1113,10 @@ Panel {
 
       Keys.priority: Keys.AfterItem
       Keys.onPressed: function(event) {
-        if (event.key === Qt.Key_Escape || String(event.text || "").toLowerCase() === "s") {
+        if (event.key === Qt.Key_Escape) {
+          root.close()
+          event.accepted = true
+        } else if (String(event.text || "").toLowerCase() === "s") {
           root.setSettingsOpen(false)
           event.accepted = true
         }
@@ -1169,41 +1201,34 @@ Panel {
               onClicked: root.persistSettings({ barNetwork: !root.barNetwork })
             }
 
-            Column {
-              width: barSettings.fieldWidth
-              spacing: Style.spacing.xs
-              PanelSectionHeader {
-                text: strings.t("bar.warnTemp")
-                foreground: root.foreground
-                fontFamily: barSettings.ff
-              }
-              NumberField {
-                fieldWidth: parent.width
-                value: root.warnTemp
-                from: 50
-                to: 110
-                foreground: root.foreground
-                fontFamily: barSettings.ff
-                onModified: function(next) { root.persistSettings({ warnTemp: next }) }
-              }
-            }
+            Repeater {
+              model: root.visibleBarMetrics
 
-            Column {
-              width: barSettings.fieldWidth
-              spacing: Style.spacing.xs
-              PanelSectionHeader {
-                text: strings.t("bar.warnUsage")
-                foreground: root.foreground
-                fontFamily: barSettings.ff
-              }
-              NumberField {
-                fieldWidth: parent.width
-                value: root.warnUsage
-                from: 50
-                to: 100
-                foreground: root.foreground
-                fontFamily: barSettings.ff
-                onModified: function(next) { root.persistSettings({ warnUsage: next }) }
+              Column {
+                id: warningField
+                required property string modelData
+                readonly property bool isTemperature: modelData === "temperature"
+                width: barSettings.fieldWidth
+                spacing: Style.spacing.xs
+
+                PanelSectionHeader {
+                  text: warningField.isTemperature ? strings.t("bar.warnTemp")
+                    : strings.t("bar.warnPercent").arg(root.metricLabel(warningField.modelData))
+                  foreground: root.foreground
+                  fontFamily: barSettings.ff
+                }
+
+                NumberField {
+                  fieldWidth: parent.width
+                  value: root.warningThreshold(warningField.modelData)
+                  from: warningField.isTemperature ? 50 : 1
+                  to: warningField.isTemperature ? 110 : 100
+                  foreground: root.foreground
+                  fontFamily: barSettings.ff
+                  onModified: function(next) {
+                    root.persistSettings({ [root.warningKeys[warningField.modelData]]: next })
+                  }
+                }
               }
             }
           }
@@ -1262,19 +1287,6 @@ Panel {
               accent: root.accent
               fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
               onChanged: function(next) { root.persistSettings({ temperatureUnit: next }) }
-            }
-
-            Toggle {
-              width: (preferenceGrid.width
-                - preferenceGrid.columnSpacing * (preferenceGrid.columns - 1))
-                / preferenceGrid.columns
-              label: "Open detailed view"
-              description: "Start with GPU, graphs, and the full process table."
-              checked: root.openExpandedByDefault
-              foreground: root.foreground
-              accent: root.accent
-              fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
-              onClicked: root.persistSettings({ openExpanded: !root.openExpandedByDefault })
             }
 
             Toggle {
@@ -1364,7 +1376,7 @@ Panel {
           tall: true
           history: root.metrics.cpuHistory
           ceiling: 100
-          tone: root.pressureColor(root.metrics.cpu)
+          valueTone: root.usageColor("cpu", root.metrics.cpu)
         }
 
         MetricCard {
@@ -1373,11 +1385,11 @@ Panel {
           value: root.hasSnapshot ? root.percentText(root.metrics.memory) : "—"
           detail: root.memoryBreakdownText()
           secondaryDetail: root.swapUsageText()
-          secondaryTone: root.metrics.swap >= root.warnUsage ? root.urgent : root.foreground
+          secondaryTone: root.usageColor("memory", root.metrics.swap)
           history: root.metrics.memoryHistory
           ceiling: 100
           tall: true
-          tone: root.metrics.memory >= root.warnUsage ? root.urgent : root.accent
+          valueTone: root.usageColor("memory", root.metrics.memory)
         }
 
         GpuCard {
@@ -1416,7 +1428,7 @@ Panel {
           value: root.storageCardValue()
           detail: root.storageCardDetail()
           bar: root.storageSnapshot.sample > 0 ? root.storageUsedFraction : -1
-          tone: root.storageUsedFraction * 100 >= root.warnUsage ? root.urgent : root.accent
+          valueTone: root.usageColor("disk", root.storageUsedFraction * 100)
           tall: true
           interactive: root.canCycleStorage
           tooltipText: root.canCycleStorage ? "Next volume" : ""
@@ -1485,7 +1497,10 @@ Panel {
               if (!event.isAutoRepeat && !processActions.readingWindows && row && root.cursorActive
                   && root.selectedProcessKey === Model.processIdentityKey(row)
                   && processActions.request(row, true, root.windowForRow(row))) root.finishSearch()
-            } else if (event.key === Qt.Key_Escape || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+            } else if (event.key === Qt.Key_Escape) {
+              root.close()
+              event.accepted = true
+            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
               root.finishSearch()
               event.accepted = true
             }
@@ -1664,6 +1679,7 @@ Panel {
     property bool interactive: false
     property string tooltipText: ""
     property color tone: root.accent
+    property color valueTone: root.foreground
     property color badgeTone: root.dim
     property color secondaryTone: root.dim
     readonly property bool showCores: !!(paint && Array.isArray(paint.cells) && paint.cells.length > 0)
@@ -1724,7 +1740,7 @@ Panel {
             width: parent.width
             text: value
             textFormat: Text.PlainText
-            color: tone
+            color: metricCard.valueTone
             font.family: root.bar ? root.bar.fontFamily : Style.font.family
             font.pixelSize: Style.font.title
             font.bold: true
@@ -1918,7 +1934,7 @@ Panel {
 
                 Text {
                   text: root.gpuUsageText(adapter.gpu)
-                  color: adapter.gpu.temperatureC >= root.warnTemp ? root.urgent : root.accent
+                  color: root.usageColor("gpu", adapter.gpu.usage)
                   font.family: Style.font.family
                   font.pixelSize: Style.font.bodySmall
                   font.bold: true
@@ -1970,7 +1986,7 @@ Panel {
                       ? Model.formatTemperature(adapter.gpu.temperatureC, root.temperatureUnitSetting) : "",
                     root.gpuFrequencyText(adapter.gpu)
                   ].filter(part => part).join(" · ")
-                  color: adapter.gpu.temperatureC >= root.warnTemp ? root.urgent : root.dim
+                  color: root.dim
                   font.family: Style.font.family
                   font.pixelSize: Style.font.caption
                   elide: Text.ElideRight
@@ -2139,7 +2155,7 @@ Panel {
             width: parent.width
             height: parent.height * Math.max(0, Math.min(1, parent.usage / 100))
             visible: height > 0
-            color: root.pressureColor(parent.usage)
+            color: root.aboveWarning("cpu", parent.usage) ? root.urgent : root.accent
           }
         }
       }

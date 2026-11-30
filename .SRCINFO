@@ -19,7 +19,7 @@ pkgbase = omarchy-activity-monitor-power-helper
 	sha256sums = bd5c6c9e219d7e08ea47b2bb88f1c09c0586f0d7f5bb86a350a36224fac47f49
 	sha256sums = 2ea69385047c3a1d1893378e2866a464cba7ae28040c0add8a3eaa80f94700a3
 	sha256sums = e248f015e89bc7f3df4714e7d1e0248c4ac9cc4b4642dda6aa428741b6c4f2ca
-	sha256sums = 993419751b8f1ba94567effc45f6dfe11c6808dbf9203da44d230512c2260e17
+	sha256sums = 37d598c85d128c0356d271cb6944e32160a915c742971085b719b5953ce7d3af
 	sha256sums = 8a4b988be902d5e2e7d6c023fd4c90677d5aaa818098df48d34a2f0eee7caab0
 
 pkgname = omarchy-activity-monitor-power-helper

@@ -2,7 +2,7 @@
 
 Activity’s dashboard and process table with a configurable Sysmon-style readout for the Omarchy bar.
 
-- Choose a stacked, one-line, or compact readout with CPU usage, RAM, GPU, disk usage, or CPU temperature. The gear in the dashboard also controls network speeds and warning thresholds.
+- Choose a stacked, one-line, or compact readout with CPU usage, RAM, GPU, disk usage, or CPU temperature. The gear controls network speeds and gives each selected metric its own warning threshold.
 - Open the detailed view for per-thread CPU fill, RAM and swap, separate rows and graphs for detected GPUs, storage, and a sortable process table. **btop** sits immediately left of the process search.
 - CPU, RAM, network, disk, and supported AMD GPU graphs keep their recent samples when the panel closes. Network shows downloads and uploads separately. NVIDIA is monitored while the detailed view is open, or while GPU is selected as a bar metric and the adapter is awake.
 - One native sampler serves the bar widgets across displays. Process scanning runs while the panel is visible. Efficient sampling and optional process power estimates are configurable.
@@ -17,7 +17,7 @@ Access to this repository is needed to clone it. The plugin uses the ID `stappmu
 
 ## Use
 
-- Click the readout to open Activity. Use the header actions to switch views, open settings, or detach the dashboard.
+- Click the readout to open Activity. Use the header actions to switch views, open settings, or detach the dashboard. Escape closes the dashboard, and the next open restores the last view.
 - Hover over a graph to inspect its sample. Click Disk or Storage to switch devices or volumes.
 - Use `/` to search processes, click a column heading to sort, and select a process to open the close confirmation.
 - To enable **Activity Monitor** in the app launcher, run these commands from the installed plugin directory:

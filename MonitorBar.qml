@@ -21,9 +21,6 @@ WidgetButton {
     cpu: "\u{f0ee0}", memory: "\u{f035b}", gpu: "\u{f08ae}",
     disk: "\u{f02ca}", temperature: "\u{f050f}"
   })
-  readonly property var shownMetrics: layout === "compact" ? [topMetric] : [topMetric, bottomMetric]
-  readonly property bool hiddenWarning: Object.keys(warnings).some(key =>
-    shownMetrics.indexOf(key) < 0 && !(key === "temperature" && shownMetrics.indexOf("cpu") >= 0))
 
   labelVisible: false
   hasVisualContent: true
@@ -48,8 +45,7 @@ WidgetButton {
   }
 
   function metricColor(key) {
-    return hiddenWarning || warnings[key] || (key === "cpu" && warnings.temperature)
-      ? activeColor : foreground
+    return warnings[key] ? activeColor : foreground
   }
 
   Column {
@@ -62,16 +58,25 @@ WidgetButton {
     Repeater {
       model: button.stacked ? 2 : 0
 
-      BarLabel {
+      Row {
+        id: stackedRow
         required property int index
         readonly property string metric: index === 0 ? button.topMetric : button.bottomMetric
         anchors.horizontalCenter: parent.horizontalCenter
-        font.pixelSize: 9
-        color: button.metricColor(metric)
-        text: button.metricText(metric) + (button.showRates
-          ? "  " + (index === 0 ? "↓" : "↑")
-            + button.rate(index === 0 ? button.download : button.upload).padStart(4)
-          : "")
+
+        BarLabel {
+          font.pixelSize: 9
+          color: button.metricColor(stackedRow.metric)
+          text: button.metricText(stackedRow.metric)
+        }
+
+        BarLabel {
+          visible: button.showRates
+          font.pixelSize: 9
+          color: button.foreground
+          text: "  " + (stackedRow.index === 0 ? "↓" : "↑")
+            + button.rate(stackedRow.index === 0 ? button.download : button.upload).padStart(4)
+        }
       }
     }
   }

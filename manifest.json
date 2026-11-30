@@ -28,14 +28,11 @@
       "historySamples": 60,
       "temperatureUnit": "Celsius",
       "showFrequencies": true,
-      "openExpanded": true,
       "processPowerEnabled": false,
       "barLayout": "stacked",
       "barTop": "cpu",
       "barBottom": "memory",
-      "barNetwork": true,
-      "warnTemp": 85,
-      "warnUsage": 90
+      "barNetwork": true
     },
     "schema": [
       {
@@ -82,24 +79,6 @@
         "defaultValue": true
       },
       {
-        "key": "warnTemp",
-        "type": "integer",
-        "label": "Warn at CPU or GPU temperature (°C)",
-        "min": 50,
-        "max": 110,
-        "step": 1,
-        "defaultValue": 85
-      },
-      {
-        "key": "warnUsage",
-        "type": "integer",
-        "label": "Warn at memory or disk use (%)",
-        "min": 50,
-        "max": 100,
-        "step": 1,
-        "defaultValue": 90
-      },
-      {
         "key": "samplingSpeed",
         "type": "enum",
         "label": "Update speed",
@@ -134,12 +113,6 @@
         "key": "showFrequencies",
         "type": "boolean",
         "label": "Show hardware speeds",
-        "defaultValue": true
-      },
-      {
-        "key": "openExpanded",
-        "type": "boolean",
-        "label": "Open detailed view",
         "defaultValue": true
       },
       {

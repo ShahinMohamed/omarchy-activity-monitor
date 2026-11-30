@@ -445,9 +445,9 @@ const manifest = requireFromRoot('manifest.json')
 const settingKeys = manifest.barWidget.schema.map(entry => entry.key)
 assertDeepEqual(
   settingKeys,
-  ['barLayout', 'barTop', 'barBottom', 'barNetwork', 'warnTemp', 'warnUsage',
-    'samplingSpeed', 'historySamples', 'temperatureUnit', 'showFrequencies', 'openExpanded', 'processPowerEnabled'],
-  'activity publishes the same focused preferences offered by its settings menu'
+  ['barLayout', 'barTop', 'barBottom', 'barNetwork',
+    'samplingSpeed', 'historySamples', 'temperatureUnit', 'showFrequencies', 'processPowerEnabled'],
+  'activity exposes general settings without duplicating dynamic metric warnings'
 )
 JS
 
