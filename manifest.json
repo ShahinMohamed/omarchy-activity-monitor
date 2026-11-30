@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "id": "stappmus.activity-monitor",
-  "name": "Activity Monitor",
+  "id": "io.github.shahinmohamed.activity-dashboard",
+  "name": "Activity Dashboard",
   "version": "2.2.0",
-  "author": "Kristoffer Haugland",
+  "author": "Shahin Mohamed",
   "license": "MIT",
-  "description": "A calm, low-overhead glance at CPU, memory, GPU, storage, and processes — with a die that matches your chip",
+  "description": "Customizable Omarchy bar metrics with per-thread CPU, GPU graphs, swap, resource history, and a process table.",
   "kinds": [
     "bar-widget"
   ],
@@ -13,13 +13,11 @@
     "barWidget": "Panel.qml"
   },
   "barWidget": {
-    "displayName": "Activity Monitor",
-    "description": "A calm system glance with an expandable process view and a CPU die that matches your hardware.",
+    "displayName": "Activity Dashboard",
+    "description": "Open a system dashboard from customizable metrics in the Omarchy bar.",
     "category": "System",
     "aliases": [
-      "activity",
-      "system-monitor",
-      "btop"
+      "activity-dashboard"
     ],
     "allowMultiple": false,
     "defaultSection": "right",

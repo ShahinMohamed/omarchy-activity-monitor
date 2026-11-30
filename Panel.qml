@@ -13,8 +13,8 @@ import "Model.js" as Model
 Panel {
   id: root
 
-  moduleName: "stappmus.activity-monitor"
-  ipcTarget: "stappmus.activity-monitor"
+  moduleName: "io.github.shahinmohamed.activity-dashboard"
+  ipcTarget: "io.github.shahinmohamed.activity-dashboard"
 
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
@@ -30,7 +30,7 @@ Panel {
   Core.Settings {
     id: preferences
     location: "file://" + (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config")
-      + "/omarchy/activity-monitor.ini"
+      + "/omarchy/activity-dashboard.ini"
     property var options: ({})
   }
   function rememberOptions() {
@@ -42,7 +42,7 @@ Panel {
   Component.onCompleted: activity.addClient(root)
   Component.onDestruction: activity.removeClient(root)
   ShellIpc {
-    target: "stappmus.activity-monitor.window"
+    target: "io.github.shahinmohamed.activity-dashboard.window"
     enabled: !root.standalone
     function open(): void { root.openWindow() }
     function searchApps(): void { root.openAppSearch() }
@@ -826,7 +826,7 @@ Panel {
     download: root.metrics.download
     upload: root.metrics.upload
     tooltipText: Object.values(root.barWarnings).join("\n")
-      || (root.detached ? "Focus Activity Monitor" : "Activity")
+      || (root.detached ? "Focus Activity Dashboard" : "Activity")
     onPressed: function(buttonCode) {
       if (buttonCode === Qt.RightButton) root.launchBtop()
       else root.toggle()
@@ -951,7 +951,7 @@ Panel {
 
   FloatingWindow {
     id: detachedWindow
-    title: "Activity Monitor"
+    title: "Activity Dashboard"
     visible: root.opened && root.detached
     color: Commons.Color.popups.background
     minimumSize: Qt.size(Style.space(380), Style.space(240))

@@ -15,7 +15,7 @@ ShellRoot {
     onStatusChanged: if (status === Loader.Error) Qt.exit(1)
   }
   IpcHandler {
-    target: "activityWindow"
+    target: "activityDashboardWindow"
     function searchApps(): void { if (monitor.item) monitor.item.openAppSearch() }
     function focus(): void { if (monitor.item) monitor.item.focusDetachedWindow() }
   }

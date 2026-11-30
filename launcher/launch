@@ -2,7 +2,7 @@
 set -eu
 
 plugin_dir=$(dirname "$(dirname "$(realpath "$0")")")
-runtime_dir="${XDG_RUNTIME_DIR:?}/stappmus.activity-monitor"
+runtime_dir="${XDG_RUNTIME_DIR:?}/io.github.shahinmohamed.activity-dashboard"
 config="$runtime_dir/shell.qml"
 
 bar_method=open
@@ -14,15 +14,15 @@ fi
 
 # Focus the existing window, including one on a different workspace.
 address=$(hyprctl clients -j | jq -r '
-  first(.[] | select(.class == "org.quickshell" and .title == "Activity Monitor")).address // empty')
+  first(.[] | select(.class == "org.quickshell" and .title == "Activity Dashboard")).address // empty')
 if [[ $address =~ ^0x[0-9a-fA-F]+$ ]] &&
    hyprctl dispatch "hl.dsp.focus({ window = \"address:$address\" })" >/dev/null; then
   [[ $window_method != focus ]] || exit 0
 fi
-if [[ -f $config ]] && qs -p "$config" ipc call activityWindow "$window_method" >/dev/null 2>&1; then
+if [[ -f $config ]] && qs -p "$config" ipc call activityDashboardWindow "$window_method" >/dev/null 2>&1; then
   exit 0
 fi
-if omarchy-shell stappmus.activity-monitor.window "$bar_method" >/dev/null 2>&1; then
+if omarchy-shell io.github.shahinmohamed.activity-dashboard.window "$bar_method" >/dev/null 2>&1; then
   exit 0
 fi
 

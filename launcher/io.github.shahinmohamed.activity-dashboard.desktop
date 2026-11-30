@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=Activity Monitor
+Name=Activity Dashboard
 Comment=Inspect processes and system resource use
 Icon=utilities-system-monitor
-Exec=stappmus-activity-monitor
+Exec=shahin-activity-dashboard
 Terminal=false
 Categories=System;Monitor;
 Keywords=CPU;Memory;Processes;Performance;
