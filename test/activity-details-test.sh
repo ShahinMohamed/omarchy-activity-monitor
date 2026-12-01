@@ -4,6 +4,8 @@ set -euo pipefail
 
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/base-test.sh"
 
+make -C "$ROOT" activity-sampler >/dev/null
+
 run_node_test <<'JS'
 const activity = requireFromRoot('Model.js')
 
@@ -529,7 +531,7 @@ coproc GPU_READER {
     OMARCHY_SYSTEM_STATS_SYS_PATH="$sys_path" \
     OMARCHY_SYSTEM_STATS_NVIDIA_FIXTURE_PATH="$fixture_root/nvidia.tsv" \
     OMARCHY_SYSTEM_STATS_GPU_DISCOVERY_INTERVAL_MS=500 \
-    "$ROOT/activity-sampler" --activity-reader
+    "$ROOT/build/activity-sampler" --activity-reader
 }
 gpu_reader_pid=$GPU_READER_PID
 gpu_reader_input=${GPU_READER[1]}

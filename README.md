@@ -9,11 +9,18 @@ Activity’s dashboard and process table with a configurable Sysmon-style readou
 
 ## Install
 
+Activity Dashboard requires Omarchy Quattro on x86-64 Linux, a C++17 compiler such as GCC, and Make. Build the sampler from the checked-out source before enabling the widget.
+
 ~~~bash
-omarchy plugin add https://github.com/ShahinMohamed/omarchy-activity-monitor.git --enable
+omarchy plugin add https://github.com/ShahinMohamed/omarchy-activity-monitor.git
+cd "${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/io.github.shahinmohamed.activity-dashboard"
+make
+omarchy plugin enable io.github.shahinmohamed.activity-dashboard
 ~~~
 
-The plugin ID is `io.github.shahinmohamed.activity-dashboard`. It requires Omarchy Quattro and Linux. The bundled sampler targets x86-64. To rebuild it, install a C++17 compiler and Make, then run `make -B activity-sampler` in the plugin directory. Process actions use Python 3. The **btop** shortcut needs `btop`, and the optional application launcher uses Hyprland, Quickshell, and `jq`.
+The build reads `activity-sampler.cpp` and writes `build/activity-sampler`. The plugin runs that local executable. If the widget is already enabled and showing a build prompt, open the dashboard and press **R** after building. After updating the plugin, run `make -B` in the plugin directory and run `omarchy restart shell` to start using the rebuilt executable.
+
+Process actions use Python 3. The **btop** shortcut needs `btop`, and the optional application launcher uses Hyprland, Quickshell, and `jq`.
 
 ## Use
 
@@ -47,7 +54,6 @@ with the system package manager.
 ## Verify
 
 ~~~bash
-make -B activity-sampler
 ./test/all.sh
 omarchy plugin validate .
 ~~~

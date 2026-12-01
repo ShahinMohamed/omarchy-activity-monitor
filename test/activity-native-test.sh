@@ -9,17 +9,28 @@ require_command g++
 require_command file
 require_command readelf
 
+fixture=$(mktemp -d)
+trap 'rm -rf -- "$fixture"' EXIT
+cp -- "$ROOT/activity-stats" "$fixture/"
+printf '#!/bin/sh\nexit 0\n' >"$fixture/activity-sampler"
+chmod +x "$fixture/activity-sampler"
+status=0
+message=$("$fixture/activity-stats" --activity-reader 2>&1) || status=$?
+[[ $status -eq 77 && $message == *"Run make"* ]] ||
+  fail "activity must report a missing local build even when a legacy executable exists"
+pass "activity requires the local sampler build"
+
 make -C "$ROOT" -B activity-sampler >/dev/null
 
-file "$ROOT/activity-sampler" | grep -Fq 'ELF 64-bit' ||
+file "$ROOT/build/activity-sampler" | grep -Fq 'ELF 64-bit' ||
   fail "activity sampler is not a native 64-bit executable"
-[[ $(stat -c %s "$ROOT/activity-sampler") -lt 524288 ]] ||
+[[ $(stat -c %s "$ROOT/build/activity-sampler") -lt 524288 ]] ||
   fail "activity sampler binary exceeds its 512 KiB size budget"
-[[ $("$ROOT/activity-sampler" --version) == 'activity-sampler 2.2.0' ]] ||
+[[ $("$ROOT/build/activity-sampler" --version) == 'activity-sampler 2.2.0' ]] ||
   fail "activity sampler binary does not match its source release"
-readelf -lW "$ROOT/activity-sampler" | grep -Fq 'GNU_RELRO' ||
+readelf -lW "$ROOT/build/activity-sampler" | grep -Fq 'GNU_RELRO' ||
   fail "activity sampler is missing RELRO hardening"
-readelf -dW "$ROOT/activity-sampler" | grep -Fq 'BIND_NOW' ||
+readelf -dW "$ROOT/build/activity-sampler" | grep -Fq 'BIND_NOW' ||
   fail "activity sampler is missing immediate binding hardening"
 pass "activity sampler builds as a compact hardened native executable"
 
@@ -33,7 +44,7 @@ read_native_frame() {
   return 1
 }
 
-coproc NATIVE_READER { exec "$ROOT/activity-sampler" --activity-reader; }
+coproc NATIVE_READER { exec "$ROOT/build/activity-sampler" --activity-reader; }
 native_reader_pid=$NATIVE_READER_PID
 native_reader_input=${NATIVE_READER[1]}
 native_reader_output=${NATIVE_READER[0]}
