@@ -4,6 +4,8 @@ set -euo pipefail
 
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/base-test.sh"
 
+make -C "$ROOT" activity-sampler >/dev/null
+
 run_node_test <<'JS'
 const activity = requireFromRoot('Model.js')
 
@@ -523,12 +525,12 @@ grep -Eq '^sample[[:space:]][0-9]+([.][0-9]+)?[[:space:]][0-9]+[[:space:]][0-9]+
 grep -Eq '^process[[:space:]]' <<<"$process_snapshot" || fail "activity process collector emits process rows"
 pass "activity collector emits the process snapshot contract"
 
-[[ -x $ROOT/activity-sampler ]] || fail "native activity sampler is executable"
-[[ $("$ROOT/activity-sampler" --version) == "activity-sampler 2.2.0" ]] ||
+[[ -x $ROOT/build/activity-sampler ]] || fail "native activity sampler is executable"
+[[ $("$ROOT/build/activity-sampler" --version) == "activity-sampler 2.2.0" ]] ||
   fail "native activity sampler reports the release protocol version"
 [[ ! -e $ROOT/activity-process-stats ]] ||
   fail "legacy process helper remains beside the unified native sampler"
-pass "activity ships one native sampler instead of a process-helper chain"
+pass "activity uses one locally built native sampler"
 
 reader_snapshot=$(
   printf 'resources\nprocesses\nprocesses\nthermals\ngpus\nstorage\n' |
@@ -693,8 +695,8 @@ if grep -Eq '^[[:space:]]*Process[[:space:]]*[{]' "$panel_file"; then
 fi
 grep -Fq 'command: [root.statsHelperPath, "--activity-reader"]' "$controller_file" ||
   fail "activity panel does not reuse a single unprivileged stats reader"
-grep -Fq 'String(Qt.resolvedUrl("activity-sampler"))' "$controller_file" ||
-  fail "activity panel does not launch the native sampler directly"
+grep -Fq 'String(Qt.resolvedUrl("activity-stats"))' "$controller_file" ||
+  fail "activity panel does not use the local-build sampler launcher"
 grep -Fq '? [powerHelperPath]' "$controller_file" ||
   fail "activity panel does not use the persistent guarded CPU-energy reader"
 grep -Fq 'if (!active || !expanded || !processPowerEnabled' "$controller_file" &&

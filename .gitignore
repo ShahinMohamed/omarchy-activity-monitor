@@ -1,4 +1,5 @@
 /*.pkg.tar.*
+/build/
 /pkg/
 /src/
 __pycache__/

@@ -6,6 +6,10 @@
 
 set -euo pipefail
 
-readonly helper="${BASH_SOURCE[0]%/*}/activity-sampler"
-[[ -x $helper ]] || exit 77
+readonly plugin_dir="${BASH_SOURCE[0]%/*}"
+readonly helper="$plugin_dir/build/activity-sampler"
+if [[ ! -f $helper || ! -x $helper ]]; then
+  printf 'Activity Dashboard sampler missing. Run make in %s.\n' "$plugin_dir" >&2
+  exit 77
+fi
 exec "$helper" "$@"
