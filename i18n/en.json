@@ -18,6 +18,8 @@
   "gpu.detecting": "Detecting adapters…",
   "gpu.none": "No adapters detected",
   "memory.swap": "Swap %1 / %2 · %3",
+  "sampler.setupRequired": "Sampler build required",
+  "sampler.setupInstructions": "Run make in the Activity Dashboard plugin directory, then press R to retry.",
   "process.btop": "Open btop",
   "cpu.thread": "Thread %1 · %2"
 }

@@ -825,8 +825,9 @@ Panel {
     warnings: root.barWarnings
     download: root.metrics.download
     upload: root.metrics.upload
-    tooltipText: Object.values(root.barWarnings).join("\n")
-      || (root.detached ? "Focus Activity Dashboard" : "Activity")
+    tooltipText: root.activity.samplerNeedsBuild ? strings.t("sampler.setupRequired")
+      : (Object.values(root.barWarnings).join("\n")
+        || (root.detached ? "Focus Activity Dashboard" : "Activity"))
     onPressed: function(buttonCode) {
       if (buttonCode === Qt.RightButton) root.launchBtop()
       else root.toggle()
@@ -923,8 +924,8 @@ Panel {
         id: contentLoader
         active: root.opened
         width: parent.width
-        sourceComponent: root.settingsOpen
-          ? settingsContent
+        sourceComponent: root.settingsOpen ? settingsContent
+          : root.activity.samplerNeedsBuild ? samplerSetupContent
           : (root.expanded ? expandedContent : compactContent)
       }
 
@@ -983,6 +984,30 @@ Panel {
       color: root.foreground
       font.family: root.bar ? root.bar.fontFamily : Style.font.family
       font.pixelSize: Style.font.display
+    }
+  }
+
+  Component {
+    id: samplerSetupContent
+
+    Column {
+      width: contentLoader.width
+      spacing: Style.spacing.panelGap
+
+      ActivityHeader {
+        width: parent.width
+        expanded: root.expanded
+      }
+
+      Text {
+        width: parent.width
+        text: strings.t("sampler.setupInstructions")
+        textFormat: Text.PlainText
+        color: root.foreground
+        font.family: root.bar ? root.bar.fontFamily : Style.font.family
+        font.pixelSize: Style.font.body
+        wrapMode: Text.WordWrap
+      }
     }
   }
 
@@ -1602,7 +1627,8 @@ Panel {
       anchors.verticalCenter: parent.verticalCenter
       iconComponent: activityIcon
       title: "Activity"
-      meta: root.hasSnapshot ? Model.formatDuration(root.snapshot.uptime) : "Reading system"
+      meta: root.activity.samplerNeedsBuild ? strings.t("sampler.setupRequired")
+        : (root.hasSnapshot ? Model.formatDuration(root.snapshot.uptime) : "Reading system")
       foreground: root.foreground
       fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
     }
@@ -1751,7 +1777,7 @@ Panel {
             width: parent.width
             text: detail
             textFormat: Text.PlainText
-            color: root.dim
+            color: root.foreground
             font.family: root.bar ? root.bar.fontFamily : Style.font.family
             font.pixelSize: Style.font.caption
             elide: Text.ElideRight
@@ -1973,7 +1999,7 @@ Panel {
                   width: parent.width
                   text: root.gpuMemoryLabel(adapter.gpu) + " " + root.gpuMemoryText(adapter.gpu)
                   textFormat: Text.PlainText
-                  color: root.dim
+                  color: root.foreground
                   font.family: Style.font.family
                   font.pixelSize: Style.font.caption
                   elide: Text.ElideRight
@@ -1986,7 +2012,7 @@ Panel {
                       ? Model.formatTemperature(adapter.gpu.temperatureC, root.temperatureUnitSetting) : "",
                     root.gpuFrequencyText(adapter.gpu)
                   ].filter(part => part).join(" · ")
-                  color: root.dim
+                  color: root.foreground
                   font.family: Style.font.family
                   font.pixelSize: Style.font.caption
                   elide: Text.ElideRight
@@ -2063,7 +2089,7 @@ Panel {
       Text {
         width: parent.width
         text: secondary
-        color: root.dim
+        color: root.foreground
         font.family: root.bar ? root.bar.fontFamily : Style.font.family
         font.pixelSize: Style.font.caption
         elide: Text.ElideRight
@@ -2249,8 +2275,7 @@ Panel {
       id: labelText
       width: parent.width
       text: root.sortLabel(sortCell.sortKey, sortCell.label)
-      dimmed: root.sortKey !== sortCell.sortKey
-      emphasized: root.sortKey === sortCell.sortKey
+      dimmed: true
       alignment: sortCell.alignment
     }
 

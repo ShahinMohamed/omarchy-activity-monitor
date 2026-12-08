@@ -20,7 +20,7 @@ Item {
   property bool processPowerEnabled: true
 
   readonly property string statsHelperPath: decodeURIComponent(
-    String(Qt.resolvedUrl("activity-sampler")).replace(/^(?:file|qs):\/\//, ""))
+    String(Qt.resolvedUrl("activity-stats")).replace(/^(?:file|qs):\/\//, ""))
   readonly property string powerHelperPath: decodeURIComponent(
     String(Qt.resolvedUrl("activity-power-reader")).replace(/^(?:file|qs):\/\//, ""))
 
@@ -35,6 +35,7 @@ Item {
   readonly property var processes: _processes
   readonly property var metrics: _metrics
   readonly property bool processMetricsReady: _processMetricsReady
+  property bool samplerNeedsBuild: false
   readonly property bool processPowerUnavailable: _processPowerState === powerStateUnavailable
   readonly property string processPowerState: _processPowerState
 
@@ -116,7 +117,7 @@ Item {
 
   function scheduleNextDeadline() {
     deadlineScheduler.stop()
-    if (!active) return
+    if (!active || samplerNeedsBuild) return
 
     var next = Math.min(_resourceDue, _thermalDue, _storageDue, _gpuDue)
     if (panelVisible) next = Math.min(next, _processDue)
@@ -204,7 +205,7 @@ Item {
   }
 
   function sendStatsRequest(kind) {
-    if (!active || statsPending(kind)) return
+    if (!active || samplerNeedsBuild || statsPending(kind)) return
     setStatsPending(kind, true)
     statsReaderWatchdog.restart()
     if (!statsReaderProc.running) startStatsReader()
@@ -291,7 +292,7 @@ Item {
 
   function requestProcessPowerSample() {
     if (!active || !expanded || !processPowerEnabled
-        || processPowerUnavailable || _processPowerSamplePending) return
+        || !_statsReaderReady || processPowerUnavailable || _processPowerSamplePending) return
     _processPowerSamplePending = true
     processPowerWatchdog.restart()
     if (!processPowerProc.running) startProcessPowerReader()
@@ -327,6 +328,10 @@ Item {
   }
 
   function refresh() {
+    if (samplerNeedsBuild) {
+      samplerNeedsBuild = false
+      resetPeriodicDeadlines()
+    }
     refreshResources()
     refreshProcessCycle()
     refreshThermals()
@@ -542,9 +547,18 @@ Item {
     onStarted: {
       root._statsReaderReady = true
       root.sendPendingStatsRequests()
+      if (root.expanded && root.processPowerEnabled && !root.processPowerUnavailable)
+        root.requestProcessPowerSample()
     }
-    onExited: {
+    onExited: function(exitCode) {
       root.resetStatsReaderState()
+      if (exitCode === 77) {
+        root.samplerNeedsBuild = true
+        deadlineScheduler.stop()
+        statsReaderRetry.stop()
+        root.stopProcessPowerReader()
+        return
+      }
       if (root.active) statsReaderRetry.restart()
     }
   }
@@ -570,7 +584,7 @@ Item {
       }
       if (root._processPowerSamplePending) processPowerProc.write("sample\n")
     }
-    onExited: {
+    onExited: function(exitCode) {
       var exitedState = root._processPowerState
       root._processPowerSamplePending = false
       root._processPowerBuffer = []
@@ -578,6 +592,11 @@ Item {
 
       if (!root.active || !root.expanded || !root.processPowerEnabled) {
         root._processPowerState = root.powerStateStopped
+        return
+      }
+      if (exitCode === 77) {
+        root.markProcessPowerUnavailable()
+        root.refreshProcesses()
         return
       }
       if (exitedState === root.powerStateStopped) {
