@@ -1777,7 +1777,7 @@ Panel {
             width: parent.width
             text: detail
             textFormat: Text.PlainText
-            color: root.dim
+            color: root.foreground
             font.family: root.bar ? root.bar.fontFamily : Style.font.family
             font.pixelSize: Style.font.caption
             elide: Text.ElideRight
@@ -1999,7 +1999,7 @@ Panel {
                   width: parent.width
                   text: root.gpuMemoryLabel(adapter.gpu) + " " + root.gpuMemoryText(adapter.gpu)
                   textFormat: Text.PlainText
-                  color: root.dim
+                  color: root.foreground
                   font.family: Style.font.family
                   font.pixelSize: Style.font.caption
                   elide: Text.ElideRight
@@ -2012,7 +2012,7 @@ Panel {
                       ? Model.formatTemperature(adapter.gpu.temperatureC, root.temperatureUnitSetting) : "",
                     root.gpuFrequencyText(adapter.gpu)
                   ].filter(part => part).join(" · ")
-                  color: root.dim
+                  color: root.foreground
                   font.family: Style.font.family
                   font.pixelSize: Style.font.caption
                   elide: Text.ElideRight
@@ -2089,7 +2089,7 @@ Panel {
       Text {
         width: parent.width
         text: secondary
-        color: root.dim
+        color: root.foreground
         font.family: root.bar ? root.bar.fontFamily : Style.font.family
         font.pixelSize: Style.font.caption
         elide: Text.ElideRight
@@ -2275,8 +2275,7 @@ Panel {
       id: labelText
       width: parent.width
       text: root.sortLabel(sortCell.sortKey, sortCell.label)
-      dimmed: root.sortKey !== sortCell.sortKey
-      emphasized: root.sortKey === sortCell.sortKey
+      dimmed: true
       alignment: sortCell.alignment
     }
 
